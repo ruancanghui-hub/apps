@@ -1,0 +1,12 @@
+.build/
+.swiftpm/
+dist/
+.DS_Store
+*.xcuserstate
+xcuserdata/
+
+# Local planning examples, original app icons and on-device verification reports
+/docs/product/2026-12-29-应用架/
+/docs/V1.0-验证记录.md
+/docs/V1.0.1-窗口响应与协议显示.md
+/docs/本机索引.md
