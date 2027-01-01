@@ -41,7 +41,7 @@ struct HandoffTarget: Equatable {
         projectIdentity = space.identity
         targetIdentity = identity
         projectPath = space.path
-        root = space.root
+        root = space.gitBoundary
     }
 
     func verifyRoot(_ git: GitSnapshot) throws {

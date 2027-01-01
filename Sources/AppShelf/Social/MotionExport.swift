@@ -2,9 +2,10 @@ import AVFoundation
 import ImageIO
 import UniformTypeIdentifiers
 
-
 enum MotionExport {
-    static func make(project: MotionProject, parent: URL, music: Bool, progress: @escaping @MainActor @Sendable (String) -> Void)
+    static func make(
+        project: MotionProject, parent: URL, music: Bool, progress: @escaping @MainActor @Sendable (String) -> Void
+    )
         async throws -> URL
     {
         try Task.checkCancellation()

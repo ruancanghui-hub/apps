@@ -379,7 +379,7 @@ enum CampaignDiscovery {
                 !ToolInstallation.containsSensitiveText(line),
                 line.range(
                     of:
-                        #"[@=<>{}#$]|://|/Users/|/Volumes/|~/|\d{10}|(?:new|sample|example|starter) flutter|TODO|private|internal|confidential|password|api[_ -]?key|secret|token|模板项目|内部|私有|测试项目|账号|密码|密钥|审核"#,
+                        #"[@=<>{}#$]|://|/Users/|/Volumes/|~/|\d{10}|(?:new|sample|example|starter) flutter|(?:app|flutter) template source|TODO|private|internal|confidential|password|api[_ -]?key|secret|token|模板项目|内部|私有|测试项目|账号|密码|密钥|审核"#,
                     options: [.regularExpression, .caseInsensitive]) == nil
             else { return nil }
             return line

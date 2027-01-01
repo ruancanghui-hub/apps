@@ -19,6 +19,7 @@ struct ShelfCard: View {
     let quickCommit: (GitSnapshot) -> Void
     @Environment(\.openWindow) private var openWindow
     @Environment(PromoStudio.self) private var studio
+    @Environment(MonetizationStore.self) private var monetization
     @Environment(\.accessibilityReduceMotion) private var reduce
     @State private var hover = false
     @State private var starPulse = 0
@@ -64,59 +65,48 @@ struct ShelfCard: View {
                     .accessibilityLabel((product.favorite ? "取消收藏 " : "收藏 ") + product.name)
             }
             VStack(spacing: 9) {
-                HStack(spacing: 6) {
-                    let item = studio.main.book.draft.resources.first { $0.id == product.id }
-                    Button {
-                        studio.growthSelection = product.id
-                        openWindow(id: "growth")
-                    } label: {
-                        Label("上架", systemImage: "storefront")
-                    }.buttonStyle(.plain).help("上架、推广、反馈与改进").disabled(product.archived)
-                    Spacer(minLength: 0)
-                    ForEach(PromoChannel.allCases, id: \.self) { channel in
-                        let listing = item?[channel]
-                        let stage = listing?.status
-                        let title = (channel == .ios ? "iOS " : "Play ") + (stage?.rawValue ?? "未登记")
-                        if let listing, listing.destination(channel) != nil, let url = URL(string: listing.storeURL) {
-                            Link(title, destination: url).help(listing.storeURL)
-                        } else {
-                            Text(title).foregroundStyle(stage == .live ? Color.orange : .secondary)
-                        }
-                    }
-                }.font(.caption).lineLimit(1).minimumScaleFactor(0.85)
+                if product.iosCandidate {
+                    StoreCardStrip(product: product, store: store, studio: studio)
+                }
                 CardGitLine(
                     store: store, workspaceID: product.active?.id, quickCommit: product.archived ? nil : quickCommit)
-                HStack(spacing: 7) {
-                    Image(systemName: "link").frame(width: 16).foregroundStyle(.secondary)
-                        .accessibilityHidden(true)
-                    Text("上线资料")
-                    Spacer(minLength: 4)
-                    HStack(spacing: 4) {
-                        Circle().frame(width: 6, height: 6)
-                        Text(product.agreements.isEmpty ? "待添加" : issues > 0 ? "\(issues) 项待处理" : "已核对")
-                            .contentTransition(.numericText())
-                    }.foregroundStyle(product.agreements.isEmpty ? Color.secondary : issues > 0 ? .orange : .green)
+                HStack(spacing: product.iosCandidate ? 5 : 7) {
+                    if product.iosCandidate {
+                        ViewThatFits(in: .horizontal) {
+                            HStack(spacing: 5) { Text("协议"); agreementState }
+                            HStack(spacing: 4) {
+                                Circle().fill(agreementColor).frame(width: 6, height: 6)
+                                Text("协议")
+                            }
+                        }
+                        .accessibilityElement(children: .ignore)
+                        .accessibilityLabel("协议，" + agreementStatus)
+                        .help("协议 · " + agreementStatus)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        Button { openWindow(id: "shipping-document", value: product.id) } label: {
+                            Text("填写资料").font(.system(size: 12, weight: .medium))
+                                .fixedSize().padding(.horizontal, 3).frame(height: 26).contentShape(Rectangle())
+                        }
+                        .buttonStyle(.borderless)
+                        .help("在应用架查看上架AppStore填写资料.md、宣传图与视频路径")
+                        .accessibilityLabel(product.name + " · 查看填写资料")
+                        .accessibilityIdentifier("shipping.document." + product.id.uuidString)
+                        ShippingLaunchButton(product: product, card: true)
+                    } else {
+                        Image(systemName: "link").frame(width: 16).foregroundStyle(.secondary)
+                            .accessibilityHidden(true)
+                        Text("上线资料")
+                        Spacer(minLength: 4)
+                        agreementState
+                    }
                 }
             }.font(.system(size: 12.5)).padding(.top, 19).padding(.bottom, 15)
             Divider()
-            HStack(spacing: 0) {
-                Button(action: locate) { Label("目录", systemImage: "folder") }
-                    .help("在 Finder 打开工程目录")
-                Spacer(minLength: 2)
-                Button {
-                    select(.agreements)
-                } label: {
-                    Label("协议", systemImage: "doc.text")
-                }
-                Spacer(minLength: 2)
-                Button(action: resume) {
-                    HStack(spacing: 5) {
-                        Text("开发")
-                        Image(systemName: "arrow.right")
-                    }
-                }.buttonStyle(ShelfButtonStyle(prominent: true)).help("继续开发  ⌘↩")
-                    .accessibilityLabel("继续开发 " + product.name)
-            }.buttonStyle(ShelfButtonStyle()).padding(.horizontal, -5).padding(.top, 10)
+            ViewThatFits(in: .horizontal) {
+                actions
+                actions.labelStyle(.titleOnly)
+            }
+            .buttonStyle(ShelfButtonStyle()).padding(.horizontal, -5).padding(.top, 10)
         }
         .padding(.horizontal, 16).padding(.top, 16).padding(.bottom, 12)
         .background {
@@ -141,6 +131,49 @@ struct ShelfCard: View {
         .accessibilityLabel(product.name)
         .accessibilityAddTraits(selected ? .isSelected : [])
     }
+
+    private var agreementColor: Color { product.agreements.isEmpty ? .secondary : issues > 0 ? .orange : .green }
+    private var agreementStatus: String {
+        product.agreements.isEmpty ? "待添加" : issues > 0 ? "\(issues) 项待处理" : "已核对"
+    }
+    private var agreementState: some View {
+        HStack(spacing: 4) {
+            Circle().frame(width: 6, height: 6)
+            Text(agreementStatus).contentTransition(.numericText())
+        }.foregroundStyle(agreementColor)
+    }
+
+    private var actions: some View {
+        HStack(spacing: 0) {
+            Button(action: locate) { Label("目录", systemImage: "folder") }
+                .help("在 Finder 打开工程目录")
+            Spacer(minLength: 2)
+            Button {
+                select(.agreements)
+            } label: {
+                Label("协议", systemImage: "doc.text")
+            }
+            Spacer(minLength: 2)
+            Button {
+                openWindow(id: "monetization", value: product.id)
+            } label: {
+                let running = monetization.running(product.id)
+                Label(running ? "接入中" : "变现", systemImage: running ? "hourglass" : "dollarsign.circle")
+                    .foregroundStyle(running ? Color.accentColor : .primary)
+            }
+            .help("Google 广告、会员订阅和一次性内购")
+            .accessibilityLabel(product.name + " 应用变现")
+            .disabled(product.archived)
+            Spacer(minLength: 2)
+            Button(action: resume) {
+                HStack(spacing: 5) {
+                    Text("开发")
+                    Image(systemName: "arrow.right")
+                }
+            }.buttonStyle(ShelfButtonStyle(prominent: true)).help("继续开发  ⌘↩")
+                .accessibilityLabel("继续开发 " + product.name)
+        }
+    }
 }
 
 private struct CardGitLine: View {
@@ -164,7 +197,7 @@ private struct CardGitLine: View {
                 .foregroundStyle(git?.isDetached == true ? Color.orange : .secondary)
                 .accessibilityHidden(true)
             Text(git?.branch.nonEmpty ?? (workspaceID == nil ? "工程" : "Git"))
-                .lineLimit(2).truncationMode(.middle).fontDesign(.monospaced).fontWeight(.semibold)
+                .lineLimit(2, reservesSpace: true).truncationMode(.middle).fontDesign(.monospaced).fontWeight(.semibold)
                 .fixedSize(horizontal: false, vertical: true)
                 .foregroundStyle(git?.isDetached == true ? Color.orange : .primary)
                 .contentTransition(.opacity)

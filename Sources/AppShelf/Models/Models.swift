@@ -40,6 +40,10 @@ struct Workspace: Identifiable, Codable, Equatable, Sendable {
     var savedAt: Date?
     var target: String { openRoot && !root.isEmpty ? root : path }
 
+    // A direct read defaults to the project. Only the library knows whether
+    // a saved scan directory also authorizes looking for a parent repository.
+    var gitBoundary: String { root.nonEmpty ?? path }
+
     // Relocating a project preserves its UUID but invalidates the old Git state.
     struct Location: Hashable, Sendable {
         let id: UUID
@@ -47,7 +51,7 @@ struct Workspace: Identifiable, Codable, Equatable, Sendable {
         let root: String
         let identity: String
     }
-    var location: Location { Location(id: id, path: path, root: root, identity: identity) }
+    var location: Location { Location(id: id, path: path, root: gitBoundary, identity: identity) }
 }
 
 struct GitSnapshot: Equatable, Sendable {
@@ -70,6 +74,7 @@ struct GitSnapshot: Equatable, Sendable {
     var directoryUnavailable = false
     var checkedAt = Date()
     var fingerprint = ""
+    var repositoryStamp: RepositoryStamp?
 
     var isDetached: Bool { branch == "分离 HEAD" }
     var canQuickCommit: Bool {

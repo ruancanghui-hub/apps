@@ -16,6 +16,7 @@ private enum ShelfSheet: Identifiable {
 struct LibraryView: View {
     let store: LibraryStore
     @State private var query = LibraryQuery()
+    @State private var storeFilter = ShelfStoreFilter.all
     @State private var selected: UUID?
     @State private var detail = DetailPage.workspace
     @State private var showDetails = true
@@ -38,7 +39,8 @@ struct LibraryView: View {
 
     var body: some View {
         let git = query.needsSnapshots ? store.queryGit : [:]
-        let results = store.index.select(query, git)
+        let base = store.index.select(query, git)
+        let results = storeFilter == .all ? base : storeFilter.select(base, in: promotion.main.book)
         let current = results.first { $0.id == selected } ?? results.first
         NavigationSplitView {
             sidebar.navigationSplitViewColumnWidth(min: 170, ideal: 195, max: 260)
@@ -97,7 +99,14 @@ struct LibraryView: View {
         .onChange(of: store.index.iconPaths, initial: true) {
             IconCache.shared.prepare(store.index.iconPaths)
         }
+        .onChange(of: store.products.filter { !$0.archived }.map(\.id), initial: true) { _, ids in
+            promotion.main.active = Set(ids)
+        }
         .onAppear { store.refreshIfNeeded(priority: current?.active?.id) }
+        .task(id: sheet == nil ? active : nil) {
+            guard sheet == nil else { return }
+            await store.followRepositoryChanges(interval: active == .key ? .seconds(2) : .seconds(12))
+        }
         .task(id: active == .key && sheet == nil ? current?.active?.location : nil) {
             guard active == .key, sheet == nil, let space = current?.active else { return }
             await store.followSelection(space)
@@ -178,6 +187,7 @@ struct LibraryView: View {
                     set: { newScope in
                         guard let newScope else { return }
                         query.scope = newScope
+                        storeFilter = .all
                         query.text = ""
                         query.platform = ""
                         selected = nil
@@ -189,6 +199,7 @@ struct LibraryView: View {
                 Section("上线资料") { sidebarRows([.pending, .independent, .shared]) }
                 Section("互推") {
                     Button {
+                        promotion.growthPage = 0
                         promotion.growthSelection = selected
                         openWindow(id: "growth")
                     } label: {
@@ -290,6 +301,15 @@ struct LibraryView: View {
                 HStack(spacing: 10) {
                     Text("\(results.count) 款应用").font(.headline).monospacedDigit().contentTransition(.numericText())
                     Spacer()
+                    if query.scope == .all {
+                        Menu {
+                            Picker("商店", selection: $storeFilter) {
+                                ForEach(ShelfStoreFilter.allCases, id: \.self) { Text($0.rawValue).tag($0) }
+                            }
+                        } label: {
+                            Label(storeFilter == .all ? "商店" : storeFilter.rawValue, systemImage: "storefront")
+                        }.fixedSize()
+                    }
                     let platforms = store.index.platforms
                     if !platforms.isEmpty {
                         Menu {
@@ -318,7 +338,10 @@ struct LibraryView: View {
                     } description: {
                         Text("更换关键词或切换分类。")
                     } actions: {
-                        Button("查看全部") { query = LibraryQuery() }
+                        Button("查看全部") {
+                            storeFilter = .all
+                            query = LibraryQuery()
+                        }
                     }
                 } else {
                     grid(results, current: current)
@@ -333,8 +356,14 @@ struct LibraryView: View {
             let id = current?.id
             ScrollViewReader { proxy in
                 ScrollView {
+                    if query.scope == .all && query.term.isEmpty && storeFilter == .all
+                        && store.products.contains(where: \.iosCandidate)
+                    {
+                        StoreDashboard(store: store, studio: promotion, filter: $storeFilter)
+                            .padding(.horizontal, 20).padding(.top, 12)
+                    }
                     LazyVGrid(
-                        columns: Array(repeating: GridItem(.flexible(minimum: 200), spacing: 16), count: columns),
+                        columns: Array(repeating: GridItem(.flexible(minimum: 200), spacing: 16, alignment: .top), count: columns),
                         spacing: 16
                     ) {
                         ForEach(apps) { app in
@@ -381,6 +410,13 @@ struct LibraryView: View {
     @ViewBuilder private func menu(for app: Product) -> some View {
         Button("继续开发…") { resume(app) }.disabled(app.active == nil)
         Button("我要推广…", systemImage: "megaphone") { openWindow(id: "social", value: app.id) }
+        if app.iosCandidate {
+            ShippingLaunchButton(product: app)
+            Button("查看填写资料.md…", systemImage: "doc.text.magnifyingglass") { openWindow(id: "shipping-document", value: app.id) }
+            Button("编辑上架资料…", systemImage: "square.and.pencil") { openWindow(id: "shipping", value: app.id) }
+        }
+        Button("应用变现…", systemImage: "dollarsign.circle") { openWindow(id: "monetization", value: app.id) }
+            .disabled(app.archived)
         if let space = app.active, let git = store.workspaceGit(space.id), git.canQuickCommit, !app.archived {
             Button("快速提交到 \(git.branch)…") { quickCommit(app, git: git) }
         }
@@ -397,6 +433,9 @@ struct LibraryView: View {
             }
             Button("准备交接") { choose(app, .handoff) }
         }
+        if let url = promotion.main.book.entry(app.id)?[.ios].publicLink(for: app.bundleID) {
+            Button("复制 App Store 链接") { ShelfPanel.copy(url.absoluteString, store) }
+        }
         Button("互推中心 · 资源与入口…") {
             promotion.present(.resources, product: app)
             openWindow(id: "promotion")
@@ -411,6 +450,7 @@ struct LibraryView: View {
 
     private func didSave(_ id: UUID) {
         let archived = store.products.first(where: { $0.id == id })?.archived == true
+        storeFilter = .all
         query = LibraryQuery(scope: archived ? .archive : .all)
         selected = id
         detail = .workspace

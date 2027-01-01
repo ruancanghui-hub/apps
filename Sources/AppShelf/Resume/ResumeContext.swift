@@ -64,6 +64,16 @@ struct ResumeContext: Sendable {
 extension Product {
     /// Activity in other windows may change unrelated catalog fields such as favorites.
     func sameResumeSource(as other: Product) -> Bool {
-        id == other.id && name == other.name && archived == other.archived && active == other.active
+        id == other.id && name == other.name && archived == other.archived
+            && active?.resumeSource == other.active?.resumeSource
+    }
+}
+
+extension Workspace {
+    /// Confirming Git in the original directory does not make an unsaved task obsolete.
+    var resumeSource: Self {
+        var source = self
+        source.root = gitBoundary
+        return source
     }
 }

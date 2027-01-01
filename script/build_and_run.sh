@@ -22,6 +22,8 @@ mkdir -p "$bundle/Contents/Resources/PromoSite"
 cp Sources/AppShelf/PromoSite/{index.html,style.css,app.js} "$bundle/Contents/Resources/PromoSite/"
 mkdir -p "$bundle/Contents/Resources/CampaignResources"
 cp Sources/AppShelf/CampaignResources/* "$bundle/Contents/Resources/CampaignResources/"
+mkdir -p "$bundle/Contents/Resources/StoreCreative"
+cp script/StoreCreative/*.cjs script/StoreCreative/package{,-lock}.json "$bundle/Contents/Resources/StoreCreative/"
 cp -f "$source_binary" "$binary"
 chmod +x "$binary"
 cat > "$bundle/Contents/Info.plist" <<PLIST
@@ -33,8 +35,8 @@ cat > "$bundle/Contents/Info.plist" <<PLIST
 <key>CFBundleName</key><string>应用架</string>
 <key>CFBundleDisplayName</key><string>应用架</string>
 <key>CFBundleIconFile</key><string>AppIcon</string>
-<key>CFBundleShortVersionString</key><string>1.4.0</string>
-<key>CFBundleVersion</key><string>7</string>
+<key>CFBundleShortVersionString</key><string>1.13.0</string>
+<key>CFBundleVersion</key><string>17</string>
 <key>CFBundlePackageType</key><string>APPL</string>
 <key>CFBundleDevelopmentRegion</key><string>zh_CN</string>
 <key>CFBundleLocalizations</key><array><string>zh_CN</string></array>

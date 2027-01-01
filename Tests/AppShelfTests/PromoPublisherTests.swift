@@ -213,6 +213,7 @@ final class PromoPublisherTests: XCTestCase {
             root: XCTUnwrap(URL(string: "https://mock.invalid/v1/")), token: "test-token", configuration: config)
         let old = try await transport.read("current.json")
         XCTAssertEqual(old?.etag, #""r1""#)
+        await rejected { _ = try await transport.read("releases/html/catalog.json") }
         let body = Data("new".utf8)
         try await transport.write(body, to: "current.json", replacing: old)
         try await transport.write(body, to: "releases/r2/catalog.json", replacing: nil)
@@ -280,6 +281,7 @@ private final class ObjectProtocol: URLProtocol {
         let status: Int
         switch (request.httpMethod, url.path) {
         case ("GET", "/v1/current.json") where auth == nil: status = 200
+        case ("GET", "/v1/releases/html/catalog.json") where auth == nil: status = 200
         case ("GET", "/v1/redirect"): status = 307
         case ("PUT", "/v1/current.json") where auth == "Bearer test-token" && noMatch == nil:
             status = match == #""r1""# ? 204 : 412
@@ -290,7 +292,10 @@ private final class ObjectProtocol: URLProtocol {
         }
         guard
             let reply = HTTPURLResponse(
-                url: url, statusCode: status, httpVersion: "HTTP/1.1", headerFields: ["ETag": #""r1""#])
+                url: url, statusCode: status, httpVersion: "HTTP/1.1",
+                headerFields: [
+                    "ETag": #""r1""#, "Content-Type": url.path.contains("/html/") ? "text/html" : "application/json",
+                ])
         else { return }
         client?.urlProtocol(self, didReceive: reply, cacheStoragePolicy: .notAllowed)
         client?.urlProtocolDidFinishLoading(self)

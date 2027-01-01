@@ -122,14 +122,19 @@ struct PromoChannelEditor: View {
             HStack {
                 TextField("商店显示的发行主体", text: $listing.publisher)
                 TextField("市场", text: $listing.market).frame(width: 55)
+                    .disabled(channel == .ios && listing.storefront != nil)
                 Button("使用站点资料") {
                     listing.publisher = model.book.draft.developer
-                    listing.market = model.book.draft.market
+                    if channel != .ios || listing.storefront == nil { listing.market = model.book.draft.market }
                 }.disabled(model.book.draft.developer.isEmpty)
                 Picker("最低适龄", selection: $listing.age) {
                     Text("待核验").tag(-1)
                     ForEach(0...18, id: \.self) { Text("\($0)+").tag($0) }
                 }.frame(width: 160)
+            }
+            if channel == .ios && listing.storefront != nil && listing.market != model.book.draft.market {
+                Text("当前评分和在售版本属于 \(listing.market.uppercased()) 区，请先在「上架」中核验并切换市场。")
+                    .font(.callout).foregroundStyle(.orange)
             }
             HStack {
                 TextField("官方商店详情链接", text: $listing.storeURL)

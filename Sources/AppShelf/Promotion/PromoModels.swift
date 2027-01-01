@@ -16,6 +16,10 @@ enum PromoChannel: String, Codable, CaseIterable, Sendable {
 // MARK: - Private draft. Product.id is the only link back to a development card.
 
 struct PromoListing: Codable, Equatable, Sendable {
+    var storefront: AppleSnapshot?
+    var checks: [String: StoreCheck]?
+    var nextRelease: ReleasePlan?
+    var released: [ReleasePlan]?
     var stage: ReleaseStage?
     var releaseVersion: String?
     var releaseNote: String?
@@ -48,6 +52,8 @@ struct PromoListing: Codable, Equatable, Sendable {
 
 struct PromoResource: Identifiable, Codable, Equatable, Sendable {
     var inbox: [GrowthTicket]?
+    var reviewSample: ReviewSample?
+    var feedbackSyncedAt: Date?
     let id: UUID
     let code: String
     var name: String {

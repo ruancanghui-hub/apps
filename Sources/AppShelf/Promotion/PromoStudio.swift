@@ -21,6 +21,7 @@ enum PromoPage: String, CaseIterable {
     var current: PromoWorkspace { demo ? sample : main }
     var page = PromoPage.resources
     var growthSelection: UUID?
+    var growthPage = 0
     var setup = false
     var review = false
     var request = UUID()
@@ -48,6 +49,8 @@ enum PromoPage: String, CaseIterable {
 
 @MainActor @Observable final class PromoWorkspace {
     let files: PromoFiles
+    let traffic: TrafficDashboard
+    let matching = StoreMatcher()
     let demo: Bool
     var book = PromoNotebook() { didSet { if ready { save() } } }
     var ready = false
@@ -70,6 +73,7 @@ enum PromoPage: String, CaseIterable {
     @ObservationIgnored private var saveJob: DispatchWorkItem?
 
     init(folder: URL, demo: Bool = false) {
+        traffic = TrafficDashboard(folder: folder)
         files = PromoFiles(folder: folder)
         self.demo = demo
     }
@@ -85,6 +89,7 @@ enum PromoPage: String, CaseIterable {
             available = result.1
             if demo { try seed() }
             ready = true
+            if !demo { await traffic.loadCache() }
             error = ""
         } catch { self.error = error.localizedDescription }
     }

@@ -166,7 +166,7 @@ kernel void motion(texture2d<float,access::write> out [[texture(0)]],
             float z=.27+.15*hero*shift;
             float theta=-.046*x;
             if(style==1){
-                at=float2(.415*x,.12*abs(x)-.016);
+                at=float2(.355*x,.096*abs(x)-.016);
                 z=.23+.245*hero;theta=.125*x;
             } else if(style==2){
                 at=float2((float(j%2)-.5)*.39,(float(j/2)-.5)*.392);
@@ -177,6 +177,7 @@ kernel void motion(texture2d<float,access::write> out [[texture(0)]],
             } else {
                 at.y+=.019*sin(t*3+idx);theta+=.36*push;
             }
+            if(n==1){at=float2(0,0);z=.465;theta=.062*cos(3*u);}
             at.y+=.39*(1-spring(local))-.058*hero*pop;
             z*=1+hero*(pop*.077-hit*.08);
             float2 f=rot(a-at,-theta);
@@ -187,12 +188,12 @@ kernel void motion(texture2d<float,access::write> out [[texture(0)]],
             float4 src=fit(art[j],f,z,z*1.22,res);
             col=over(col,src);
             if(flags.z>idx) {
-                float2 dim=float2(.177,.064);
+                float2 dim=float2(style==1?.146:.177,.064);
                 float2 h=f-float2(0,.635*z+.034);
                 float light=hero*shift;
                 float d=box(h,.5*dim,.032);
                 col=mix(col,mix(cast,accent,light),solid(d,aa)*.98);
-                float4 txt=label(labels,h,float2(0),float2(.182,.084),float2(idx*.25,.4),float2(.25,.30));
+                float4 txt=label(labels,h,float2(0),float2(style==1?.153:.182,.084),float2(idx*.25,.4),float2(.25,.30));
                 col=mix(col,mix(milk,cast,light),txt.a);
             }
             if(hero>0)col=cursor(col,f-float2(.048,.064),(u-.465)*3.6,aa,accent);
@@ -202,31 +203,76 @@ kernel void motion(texture2d<float,access::write> out [[texture(0)]],
         float value=mix(values.x,values.y,amount);
         if(flags.z>1) value=round(value/5)*5;
         float pos=flags.z>1?value*.1:amount*18;
-        float2 target=a-float2(0,-.14);
+        float2 target=a-float2(style==3?-.174:0,style==2?-.093:-.14);
+        if(style==1)target=rot(target,.08*(1.-amount));
+        if(style==2)target=rot(target,-.093+.14*amount);
         float radius=.289+.006*sin(s*3.12);
         float ring=abs(length(target)-radius);
+        if(style==0){
         col+=accent*(.056*exp(-ring*38)+.55*exp(-ring*590));
         col=mix(col,cast,.47*circle(target,radius,aa));
         float angle=fract(atan2(target.x,-target.y)/(2*PI)+1);
         float ticks=abs(fract(angle*60+.5)-.5);
         col+=accent*float(angle<amount)*solid(ring-.005,aa);
         col+=accent*.67*solid(ticks-.04,.012)*solid(abs(length(target)-radius+.019)-.007,aa);
-        float4 src=fit(art[int(min(1.,max(0.,flags.y-1)))],target,.36,.45,res);
-        float wave=target.y-mix(.21,-.192,amount)-.009*sin(27*target.x+t*4.3);
+        } else if(style==1){
+            float2 below=target-float2(0,.238);
+            col+=ripple(below,fract(.42*s),milk)+ripple(below,fract(.42*s+.5),accent);
+            col+=accent*.11*exp(-abs(target.x+target.y*.43+.18)*15);
+        } else if(style==3){
+            float2 tube=target-float2(.224,0);
+            for(int k=0;k<3;k++){
+                float y= (k-1)*.163;
+                float2 pt=tube+float2(0,y);
+                float d=abs(pt.y);
+                col+=accent*(.19+.47*step(-y,.16-amount*.32))*solid(d-.0013,aa)*solid(abs(pt.x-.055)-.086,aa);
+                col+=accent*circle(pt+float2(.031,0),.005,aa);
+            }
+            col+=accent*.4*exp(-abs(tube.x)*215)*solid(abs(tube.y)-.165,aa);
+        }
+        float w=style==2?.41:style==1?.429:.36;
+        float4 src=fit(art[int(min(1.,max(0.,flags.y-1)))],target,w,w*1.25,res);
+        float wave=target.y-mix(.21,-.192,amount)*w/.36-.009*sin(27*target.x+t*4.3);
         float3 cup=mix(src.rgb*.57,src.rgb,smoothstep(-.008,.009,wave));
         col=over(col,float4(cup,src.a));
         col+=src.a*accent*(.59*exp(-abs(wave)*241)+.17*exp(-abs(wave)*39));
         float2 h=a-float2(0,.307);
         float boxd=box(h,float2(.432,.137),.051);
-        col=mix(col,cast,.87*solid(boxd,aa));
-        col+=accent*.28*exp(-abs(boxd)*600);
+        float3 ink=milk;
+        if(style==0){
+            col=mix(col,cast,.87*solid(boxd,aa));
+            col+=accent*.28*exp(-abs(boxd)*600);
+        } else if(style==1) {
+            col*=1.-.68*exp(-abs(h.y)*12);
+            h.x*=1.19;h.y+=.018;
+        } else if(style==2) {
+            h=rot(h,-.034);
+            h.y-=.026;
+            float yEdge=abs(h.y+.012)-.085;
+            float paper=solid(yEdge-.003*hash(floor(float2(h.x*450.,6))),aa);
+            col=mix(col,milk-.053*hash(float2(gid)),paper*.97);
+            ink=cast;
+        } else {
+            h.y+=.055;
+            col*=1.-.62*exp(-abs(h.y-.041)*14);
+            col+=accent*.65*solid(abs(h.y-.107)-.0009,aa)*solid(abs(h.x)-.389,aa);
+        }
         float f=h.x/.034+pos;
         float vertical=abs(fract(f+.5)-.5);
         float len=fmod(abs(round(f)),5.)<.1?.034:.016;
         float ruler=solid(abs(h.y-.052)-len,aa)*solid(vertical-.033,.022);
-        col=mix(col,milk,.73*ruler*(1-smoothstep(.319,.41,abs(h.x))));
-        col+=accent*solid(box(h-float2(0,.051),float2(.003,.051),.003),aa);
-        if(flags.z>1) col=numeral(col,labels,h+float2(0,.061),value,.81);
+        col=mix(col,ink,.87*ruler*(1-smoothstep(.319,.41,abs(h.x))));
+        col=mix(col,style==2?float3(.85,.24,.056):accent,solid(box(h-float2(0,.044),float2(.003,.051),.003),aa));
+        if(flags.z>1) {
+            if(style==3){
+                float2 meter=target-float2(.48,0);
+                col=numeral(col,labels,meter,value,1.05);
+                col+=accent*.82*circle(meter-float2(-.256,.16-.32*amount),.009,aa);
+            } else if(style==2){
+                float2 number=h+float2(0,.054);
+                col=mix(col,ink,numeral(float3(0),labels,number,value,.62).r);
+            } else col=numeral(col,labels,h+float2(0,.061),value,.81);
+        }
         col=cursor(col,h-float2(.168-.34*amount,.065),(u-.098)*1.33,aa,accent);
     } else if(fx==3){
         float level=smoothstep(.12,.77,u);
@@ -258,6 +304,33 @@ kernel void motion(texture2d<float,access::write> out [[texture(0)]],
             col+=accent*.81*circle(float2(signX-.277,a.y-y),.005,aa);
         }
     } else if(fx==4) {
+        if(style==3){
+            float2 h=rel-0.43*travel;
+            float size=.369+.017*ease;
+            float radius=box(h,float2(size),.004);
+            float2 uv=.5+h/(2*size);
+            float progress=smoothstep(.068,.665,u);
+            float line=uv.y-progress;
+            float4 img=art[0].sample(lin,saturate(uv));
+            float3 exposure=mix(img.rgb,float3(.18,.43,.49)*dot(img.rgb,float3(.24,.66,.10)),smoothstep(-.005,.005,line));
+            col=mix(col,exposure,solid(radius,aa));
+            col+=accent*exp(-abs(line)*105)*solid(abs(h.x)-size,aa)*(1-smoothstep(.954,1.,progress));
+            float2 corners=abs(h)-size-.025;
+            col+=milk*.96*solid(min(box(corners+float2(.035,0),float2(.035,.002),.001),
+                                      box(corners+float2(0,.035),float2(.002,.035),.001)),aa);
+            float dn=smoothstep(.61,.8,u);
+            col=mix(col,accent,circle(h-float2(.301,.293),dn*.052,aa)*dn);
+            col=stamp(col,(h-float2(.301,.293))*1.5,dn,aa,cast);
+        } else if(style==1) {
+            float2 pos=rel-float2(.01-.025*ease,.031);
+            float2 uv=pos/(1.11-.16*ease)+.5;
+            float4 img=art[0].sample(lin,saturate(uv));
+            float open=smoothstep(.03,.48,u);
+            float blend=1-smoothstep(.28,.486,abs(pos.y));
+            col=over(col,img,blend*open);
+            col+=accent*exp(-abs(uv.x+.36*uv.y-1.65*u)*18)*.26*blend;
+            col+=motes(p,t,3,milk,5,0)*.75;
+        } else {
         float travel=spring(min(1.,u*2.3));
         float theta=mix(-1.42,.13,travel)+.119*cos(5*u);
         float2 f=rot(a-float2(.32*(1-travel),.35*(1-travel)),(style==2?.104:style==1?-.073:style==3?.0:-.052)+.206*(1-travel));
@@ -265,6 +338,11 @@ kernel void motion(texture2d<float,access::write> out [[texture(0)]],
         f=float2(f.x/depth,f.y*(1-.46*sin(theta)*f.x/depth));
         float2 halfsize=float2(.339,.401);
         float d=box(f,halfsize,.013);
+        if(style==2){
+            float2 second=rot(f+float2(.004,.009),-.193);
+            float m=solid(box(second,halfsize,.01),aa);
+            col=mix(col,over(milk,fit(art[1],second+float2(0,.061),.627,.627,res)),m);
+        }
         float sh=box(f-float2(.012,.031),halfsize,.014);
         col*=1-.68*exp(-max(sh,0.)*31);
         float3 card=float3(1,.972,.90);
@@ -279,6 +357,13 @@ kernel void motion(texture2d<float,access::write> out [[texture(0)]],
         float k=smoothstep(.59,.69,u);
         col=mix(col,cast,circle(mark,.046*k,aa)*k);
         col=stamp(col,mark*1.63,saturate((u-.61)*6),aa,accent);
+        if(style==2){
+            float2 tape=rot(f+float2(.04,.398),-.09);
+            float ragged=hash(floor(float2(tape.y*600,0)))*.006;
+            float mask=solid(box(tape,float2(.148+ragged,.037),.0),aa);
+            col=mix(col,float3(1,.844,.578)-.087*hash(float2(gid)),.72*mask);
+        }
+        }
     }
     else if(fx==6||fx==8) {
         int n=clamp(int(flags.y),1,3);
@@ -296,9 +381,38 @@ kernel void motion(texture2d<float,access::write> out [[texture(0)]],
                 pos=float2(.65*(lane+v),.04*lane);
                 angle=-.13*pos.x;
             }
+            float2 size=float2(.53);
+            if(fx==6 && style==1){
+                pos=float2(lane*.304*scatter,.08+.19*j-.19*travel.y-.158*float(j==0));
+                pos.y-=.237*float(j!=0)*v+.064*j*v;
+                angle=(.14*lane+.02)*(1-v*.64);
+                size*=1.12-.105*j;
+            }else if(fx==6 && style==2){
+                pos=float2(lane*.223,.008+lane*.203+.44*scatter);
+                angle=.212*lane+.44*scatter;
+                size*=.78;
+            }else if(fx==6 && style==3){
+                pos=float2(.325*lane,.113-.19*float(j==0)+scatter*.58);
+                angle=.0;
+                size*=.524;
+            }
             float2 pt=rot(a-pos,angle);
-            float2 size=float2(.52,.64);
-            col=slab(col,art[j%n],pt,size,aa,1+.55*j,res,.22);
+            float aspect=dims(art[j%n]).y/dims(art[j%n]).x;
+            size.y=min(size.x*aspect,.705);
+            float2 uv=pt/size+.5;
+            if(fx==6 && n>=2 && within(uv)){
+                float2 f=uv;
+                float progress=smoothstep(.2+.075*j,.68+.065*j,u);
+                if(uv.y>.742) f.x+=(1-progress)*(j%2==0?1.0:-1.0);
+                else f.y-=(1-progress)*.764;
+                float inside=solid(box(pt,.5*size,.009),aa);
+                col*=1-.38*exp(-max(0.,box(pt-float2(.012,.022),size*.5,.01))*53);
+                float3 data=float3(.986,.966,.913);
+                if(within(f)) data=over(data,art[j%n].sample(lin,f));
+                col=mix(col,data,inside);
+            }else{
+                col=slab(col,art[j%n],pt,size,aa,1+.55*j,res,.19);
+            }
         }
     } else if(fx==7||fx==9||fx==12){
         float arc=smoothstep(.09,.79,u);
@@ -346,7 +460,7 @@ kernel void motion(texture2d<float,access::write> out [[texture(0)]],
         float2 f=a;
         float4 obj=fit(art[0],f,.69,.767,res);
         if(fx==5){
-            float limit=.74*(floor(28*smoothstep(.13,.74,u))/28-.5);
+            float limit=.65*(floor(18*smoothstep(.09,.63,u))/18-.5);
             col=over(col,obj,1-smoothstep(limit-.008,limit,f.x));
             col+=accent*solid(box(f-float2(limit,0),float2(.003,.13),.001),aa)*(.5+.5*sin(s*16));
         }else if(fx==13){

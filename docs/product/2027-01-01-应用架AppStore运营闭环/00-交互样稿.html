@@ -1,0 +1,220 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; form-action 'none'; base-uri 'none'">
+<title>应用架 · App Store 运营交互样稿</title>
+<style>
+:root{--ink:#172337;--hint:#56677c;--blue:#125fbb;--hair:#dce3eb;--bg:#f5f7fa;--green:#087555;--pale:#e7f2ff;--amber:#975000}
+*{box-sizing:border-box}
+body{margin:0;color:var(--ink);background:radial-gradient(ellipse at 20% 0,#d6e4ff,transparent 61%),linear-gradient(110deg,#e5edf7,#e6f2ee);font:14px/1.5 -apple-system,BlinkMacSystemFont,"PingFang SC","Microsoft YaHei",sans-serif;font-variant-numeric:tabular-nums;min-height:100vh;padding:clamp(10px,3vh,32px) 2vw}
+main{margin:auto;max-width:1110px;background:var(--bg);border:1px solid #c6d1df;border-radius:18px;overflow:hidden;box-shadow:0 18px 55px #22406b1a,0 3px 9px #22406b0d}
+header,.row,.space,.item,button,footer{display:flex;align-items:center;gap:9px}
+.space{justify-content:space-between}
+header{background:linear-gradient(#fff,#f6f8fa);padding:12px 21px;border-bottom:1px solid var(--hair)}
+.lights{width:12px;height:12px;border-radius:50%;background:#fc625b;box-shadow:19px 0 #ffbd45,38px 0 #35c65b;margin-right:52px;flex:none}
+h1,h2,h3,p{margin:0}
+h1{font-size:16px}h2{font-size:17px;letter-spacing:-.3px}h3{font-size:16px}
+.mute,small,footer{color:var(--hint);font-size:12px;font-weight:400}
+button,select{border:0;background:none;font:inherit;color:var(--blue);cursor:pointer;border-radius:7px;min-height:30px;font-size:13px;font-weight:550;padding:4px 9px;justify-content:center;white-space:nowrap}
+button:hover{background:var(--pale)}
+button:active{filter:brightness(.92)}
+button:disabled{color:#b5c0cc;cursor:default;background:none}
+:focus-visible{outline:3px solid #2277ce;outline-offset:2px}
+svg{width:17px;height:17px;display:block;flex-shrink:0}
+header button{margin-left:auto}
+.tag{display:inline-flex;align-items:center;gap:5px;border-radius:6px;background:#e9eef5;padding:3px 8px;color:var(--hint);font-size:12px;white-space:nowrap;font-weight:550}
+.good{background:#e2f6ef;color:var(--green)}
+.orange{background:#fff1de;color:var(--amber)}
+.blue{background:var(--pale);color:var(--blue)}
+.layout{display:grid;grid-template-columns:minmax(322px,39fr) minmax(0,61fr);gap:20px 24px;padding:21px 25px}
+.heading{margin-bottom:10px;min-height:26px}
+.box,.card,.panel{border:1px solid var(--hair);background:white;border-radius:14px;box-shadow:0 1px 3px #263e6506}
+.box{padding:0 15px}
+.item{min-height:60px;width:100%;justify-content:flex-start;padding:8px 0;text-align:left;color:var(--ink);font-size:14px;white-space:normal}
+.item+.item,.entry+.entry{border-top:1px solid #e8edf3;border-radius:0}
+.item>span:first-child:not(.rank){width:35px;height:35px;border-radius:11px;display:grid;place-items:center}
+.item>span svg{width:20px;height:20px}
+.item small{display:block;margin-top:1px}
+.end{margin-left:auto}
+.queue .pick{padding:4px 0}.queue .pick:hover{text-decoration:underline}button.item:hover{background:#f4f8ff;color:var(--blue)}
+.rank{font-size:12px;font-weight:600;color:var(--hint);margin:0 4px}
+.glyph{height:40px;width:40px;border-radius:23%;box-shadow:0 1px 3px #14233c18}
+.item .glyph{height:32px;width:32px}
+.steps{margin-left:auto;gap:0}
+.steps button{padding:4px 6px}
+.queue b{min-width:88px}
+.queue .tag{margin-left:6px}
+.arrow{color:var(--hint);margin-left:auto}
+.card{padding:14px 16px;position:relative}
+.card+.card{margin-top:12px}
+.card.selected{border-color:#86b9f8;box-shadow:0 0 0 1px #86b9f8,0 3px 12px #08419c0c}
+.pick{padding:0;color:var(--ink);text-align:left;justify-content:flex-start;gap:11px}
+.card .pick:after{content:"";position:absolute;inset:0;border-radius:14px}
+.pick:hover{background:none;color:var(--blue)}
+.pick strong{display:block;font-size:16px}
+.pick small{display:block}
+.star{color:#bb6300}
+.scores{font-size:13px;flex-wrap:wrap;gap:5px;padding:12px 0}
+.bar{border-top:1px solid #e9eef4;padding-top:9px}
+.bar button{position:relative;background:#f0f5fb;gap:6px}
+.bar button:hover{background:#dfeeff}
+.panel{padding:15px 17px;min-height:328px}
+nav{display:flex;gap:2px;background:#eef1f6;padding:3px;border-radius:9px}
+nav button{flex:1;color:var(--hint);min-width:0}
+nav [aria-pressed=true]{background:#fff;color:var(--ink);box-shadow:0 1px 4px #27395923}
+.entry{padding:12px 0}
+.entry:last-child{padding-bottom:0}
+.entry p{margin-top:5px;font-size:14px;overflow-wrap:anywhere}
+.primary{color:white;background:#1167cd;box-shadow:0 1px 2px #182d4e12}
+.primary:hover{background:#0857b2}
+.stats{display:grid;grid-template-columns:1fr 1fr;gap:12px;margin:12px 0}
+.stat{background:#f5f8fc;padding:10px 13px;border-radius:10px}
+.big{font-size:25px;line-height:1.35;letter-spacing:-.5px;display:block;margin-block:2px}
+.stat svg{width:100%;height:19px;margin-top:5px}
+.actions{margin-top:8px;flex-wrap:wrap}
+select{background:#ecf3fd;max-width:100%}
+footer{justify-content:space-between;padding:11px 24px;border-top:1px solid var(--hair);background:#f9fbfe;flex-wrap:wrap}
+#note{white-space:pre-line;overflow-wrap:anywhere;position:fixed;inset:auto 12px 22px;max-width:430px;margin:auto;text-align:center;z-index:3;pointer-events:none}
+#note:not(:empty){background:#192935;color:white;padding:12px 16px;border-radius:11px;box-shadow:0 5px 22px #20334a35}
+#details{scroll-margin:12px}
+@media(max-width:910px){.layout{padding:16px;gap:18px 16px}.queue b{min-width:0}.queue .mute{display:none}.panel{padding:12px}.scores{font-size:12px}.card{padding-inline:12px}}
+@media(max-width:760px){main{max-width:540px}.layout{grid-template-columns:minmax(0,1fr)}.lights{display:none}header{padding:10px 14px}.queue .tag{margin-left:0}footer{padding:11px 15px}.bar button,nav button{padding:5px;font-size:12px}.item{gap:7px}.space{gap:6px}.stat{padding:10px}.entry .space{flex-wrap:wrap}.parent{display:none}}
+@media(max-width:415px){body{padding:0}main{border:none;border-radius:0}.layout{padding:12px}.box{padding-inline:10px}.rank{margin:0}.queue .glyph{display:none}.steps button{padding:3px 5px}.heading small{font-size:11px}.tag{padding:3px 5px}.panel{padding:10px}.card .scores .mute{display:none}header{gap:7px}.stat .tag{display:block;width:fit-content}h1{font-size:15px}.item{font-size:13px}}
+</style>
+</head>
+<body>
+<main>
+<header><i class="lights" aria-hidden="true"></i><h1>应用架</h1><span class="mute parent">/　App Store 运营</span><span class="tag">离线示例</span><button id="reset">重置演示</button></header>
+<div class="layout">
+<section><div class="space heading"><h2>今日待办</h2><small>中国大陆 · App Store</small></div><div class="box" id="today"></div></section>
+<section><div class="space heading"><h2>上架队列</h2><small>用上下箭头调整优先级</small></div><div class="box queue" id="queue"></div></section>
+<section><div class="space heading"><h2>试点应用 <small>2 款</small></h2><small>点卡片查看运营详情</small></div><div id="cards"></div></section>
+<section id="details" tabindex="-1"><div class="space heading"><h2 id="title"></h2><small>双向互推试点 · 第 14 天</small></div><div class="panel"><nav id="tabs" aria-label="运营环节"></nav><div id="content"></div></div></section>
+</div>
+<footer><span>模拟数据 · 无网络请求，不写入剪贴板，刷新后重置</span><span>试点验收　双向跳转　/　双语归属　/　反馈转改进　/　紧急撤回</span></footer>
+</main>
+<div id="note" role="status"></div>
+<script>
+'use strict';
+const $=id=>document.getElementById(id);
+const paths={back:'M4 5v5h5M5 10a8 8 0 1 1 0 6',message:'M4 4h16v13H9l-5 4zM8 9h8m-8 4h5',trend:'M3 18l7-7 4 4 7-9m-6 0h6v6',up:'M6 15l6-6 6 6',down:'M6 9l6 6 6-6',next:'M9 6l6 6-6 6',link:'M10 8l3-3a5 5 0 0 1 7 7l-3 3m-3 1-3 3a5 5 0 0 1-7-7l3-3M8 16l8-8',check:'M4 13l5 5L20 6'};
+function icon(name){return '<svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="'+paths[name]+'"/></svg>'}
+const art={
+snake:['果园蛇蛇','穿过果园，吃水果长大','#bded51','#54b828','<path d="M13 45q20 15 20-7V23" stroke="#168545" stroke-width="14" fill="none" stroke-linecap="round"/><ellipse cx="35" cy="24" rx="19" ry="15" fill="#fffbd6"/><circle cx="31" cy="20" r="3"/><circle cx="44" cy="20" r="3"/><path d="M33 27q4 6 9 0" fill="none" stroke="#18753f" stroke-width="2.5"/><circle cx="48" cy="44" r="8" fill="#ff5944"/>','ig'],
+less:['LessDo','选出今天最重要的三件事','#395267','#102235','<path d="m15 33 11 11 23-26" stroke="#9afbd3" stroke-width="8" fill="none" stroke-linecap="round" stroke-linejoin="round"/>','ig'],
+};
+const apps=[
+ {name:'LessDo',art:'less',live:'1.3.0',next:'1.3.1',future:'1.4.0',stage:'审核中',step:'等待审核结果',score:'4.8',ratings:126,stars:9,sample:11,
+  views:[100,160],out:[19,42],code:'lessdo',place:'首页',feedback:[
+  ['App Store · 2 星','清单切到后台再回来，没写完的文字丢了。','恢复编辑草稿'],
+  ['网页反馈 · EN','Could you add a weekly view for tasks?','增加每周视图'],
+  ['网页反馈 · 中文','希望能设置周一作为每周的第一天。','自选每周起始日']]},
+ {name:'果园蛇蛇',art:'snake',live:'1.1.0',next:'1.2.0',future:'1.2.1',stage:'准备中',step:'补英文截图',score:'4.6',ratings:83,stars:5,sample:7,
+  views:[86,92],out:[13,16],code:'orchard',place:'主菜单',feedback:[
+  ['App Store · 4 星','希望暂停后回来可以有三秒倒数。','增加恢复倒计时'],
+  ['网页反馈 · EN','Please add a way to turn off vibrations.','增加振动开关']]}
+];
+const stages=['待评估','待改进','进行中','待验证'];
+const tabs=['上架','推广与流量','反馈','改进列表'];
+const rate=([prev,now])=>Math.round((now/prev-1)*100);
+let current=0,tab=1,order=[0,1],ticket,pin,paused,timer,id=0;
+function glyph(i){
+ const [,,start,end,drawing]=art[apps[i].art], gid='g'+(++id);
+ return `<svg class="glyph" viewBox="0 0 64 64" aria-hidden="true" fill="#262434"><defs><linearGradient id="${gid}" x1="0" x2=".4" y2="1"><stop stop-color="${start}"/><stop offset="1" stop-color="${end}"/></linearGradient></defs><path fill="url(#${gid})" d="M0 0h64v64H0z"/>${drawing}</svg>`;
+}
+function notify(text){clearTimeout(timer);$('note').textContent=text;timer=setTimeout(()=>$('note').textContent='',3500)}
+function reset(){
+ current=0;tab=1;order=[0,1];pin=[false,false];paused=[false,false];
+ ticket=apps.map((a,i)=>a.feedback.map(([source,body,action])=>({source,body,action,step:0,target:i?a.next:a.future})));
+ render()
+}
+const inbox=i=>ticket[i].filter(f=>!f.step).length;
+const nav=(i,t)=>`data-app="${i}" data-tab="${t}"`;
+function todo(){
+ const left=ticket.flat().filter(f=>!f.step).length, moved=ticket.flat().length-left;
+ const a=left?ticket.findIndex(list=>list.some(f=>!f.step)):0;
+ const b=moved?ticket.findIndex(list=>list.some(f=>f.step)):0;
+ return `<button class="item" ${nav(a,left?2:3)}><span class="blue">${icon('message')}</span><span>${left?'评估 '+left+' 条新反馈':'反馈已全部评估'}<small>${moved?moved+' 项改进待跟进':'商店评论和中英文网页反馈'}</small></span><span class="arrow">${icon('next')}</span></button>
+ <button class="item" ${nav(moved?b:0,moved?3:1)}><span class="good">${icon(moved?'check':'trend')}</span><span>${moved?'跟进 '+moved+' 项改进':'LessDo 作品页访问增长 60%'}<small>${moved?'按版本检查改进进度':paused[0]?'推荐已暂停，查看历史趋势':pin[0]?'已调整草稿，尚未发布':'查看带给果园蛇蛇的点击'}</small></span><span class="arrow">${icon('next')}</span></button>`
+}
+function queue(){return order.map((i,k)=>{
+ const a=apps[i];
+ return `<div class="item"><span class="rank">0${k+1}</span>${glyph(i)}<button class="pick" ${nav(i,0)}><b>${a.name}</b>${a.next}</button><span class="tag ${i?'orange':'blue'}">${a.stage}</span><span class="mute">${a.step}</span><span class="row steps">${['up','down'].map((key,j)=>`<button id="${key}${i}" aria-label="${j?'下移':'上移'}${a.name}" data-move="${i}" ${j===k?'disabled':''}>${icon(key)}</button>`).join('')}</span></div>`
+}).join('')}
+function cards(){return apps.map((a,i)=>`
+<article class="card ${i===current?'selected':''}">
+ <div class="space"><button class="pick" ${nav(i,tab)} aria-pressed="${i===current}">${glyph(i)}<span><strong>${a.name}</strong><small>中国大陆 · ${a.live} 在售</small></span></button><span class="tag ${i?'orange':'blue'}">${a.next} ${a.stage}</span></div>
+ <div class="row scores"><span class="star">★</span><b>${a.score}</b> · ${a.ratings} 个评分<span class="end"></span>近期四五星评论 ${a.stars}/${a.sample}</div>
+ <div class="space bar"><button ${nav(i,2)}>${icon('message')}待评估 ${inbox(i)}</button><button aria-label="演示复制 ${a.name} 商店链接" id="copy${i}" data-copy="${i}">${icon('link')}复制商店链接</button></div>
+</article>`).join('')}
+function stat(label,pair){
+ let [p,n]=pair,w=100*p/n;
+ return `<div class="stat"><span class="mute">${label}</span><div class="row"><b class="big">${n}</b><span class="good tag">+${rate(pair)}%</span></div><svg aria-hidden="true" width="100%" height="19"><rect width="100%" height="7" rx="3" fill="#2879d6"/><rect width="${w}%" y="11" height="7" rx="3" fill="#b7c7dc"/></svg><small>前 7 日　${p}</small></div>`
+}
+function traffic(a,b,i){
+ return `<div class="entry">
+ <div class="space"><b>${a.name} → ${b.name}</b><small>最近 7 个完整日 · UTC</small></div>
+ <div class="stats">${stat('作品页访问次数',a.views)}${stat('去商店的点击次数',a.out)}</div>
+ <div class="space"><small>反向点击　${b.name} → ${a.name}</small><b>${b.out[1]} 次</b></div>
+ <small>Apple 首次下载未接入，点击可能重复。</small></div>
+ <div class="entry"><div class="space"><b>${a.place} · 更多作品</b><span class="tag ${paused[i]?'orange':'good'}">${paused[i]?'已模拟暂停':pin[i]?'已置顶 · 草稿':'按默认顺序'}</span></div>
+ <div class="space actions"><small>${paused[i]?'新访问将隐藏这项推荐。':'仅调整当前入口，不会自动发布。'}</small>
+ <div class="row"><button id="pause" data-pause>${paused[i]?'模拟恢复':'模拟暂停'}</button><button id="pin" data-pin class="primary" ${paused[i]?'disabled':''}>${pin[i]?'取消置顶':'置顶'+b.name}</button></div></div></div>`
+}
+function listing(a,i){
+ return `<div class="entry"><div class="space"><b>中国大陆 · ${a.live}</b><span class="tag good">已在售</span></div><p>★ ${a.score}　${a.ratings} 个评分</p><small>最近同步的 ${a.sample} 条文字评论中，${a.stars} 条为四星或五星。</small></div>
+ <div class="entry"><div class="space"><b>下一版 · ${a.next}</b><span class="tag ${i?'orange':'blue'}">${a.stage}</span></div><p>下一步　${a.step}</p><small>更新审核期间，当前在售版继续保留推广资格。</small></div>
+ <div class="entry"><div class="space"><b>公开应用码 · ${a.code}</b><button id="shop" data-copy="${i}">${icon('link')}复制商店链接</button></div><small>示例仅演示链接格式。上架状态与评分均为模拟值。</small></div>`
+}
+function feedback(a,i,plan){
+ const list=ticket[i].map((f,k)=>{
+  if(Boolean(f.step)!==plan)return '';
+  return plan?`<div class="entry"><div class="space"><b>${f.action}</b><span class="tag blue">${stages[f.step]}</span></div>
+  <small>${f.source} · ${f.body}</small><div class="row actions"><label>目标版本 <select id="target${k}" data-target="${k}">${[a.next,a.future].map(v=>`<option ${v===f.target?'selected':''}>${v}</option>`).join('')}</select></label>
+  <button data-undo="${k}" class="end" id="undo${k}">退回反馈</button>${f.step<3?`<button id="advance${k}" class="primary" data-step="${k}">${f.step===1?'开始处理':'交付验证'}</button>`:'<small>等待验收</small>'}</div></div>`:
+  `<div class="entry"><div class="space"><span class="tag ${f.source.includes('2 星')?'orange':'blue'}">${f.source}</span><button id="convert${k}" data-step="${k}">转为改进 ${icon('next')}</button></div><p>${f.body}</p></div>`
+ }).join('');
+ if(plan)return list||`<div class="entry"><p>还没有改进任务。从反馈中选一条转入，给它安排目标版本。</p><button class="primary actions" ${nav(i,2)}>查看 ${inbox(i)} 条反馈</button></div>`;
+ return (list||'<div class="entry">反馈已全部评估。可在改进列表中继续跟进。</div>')+`<div class="space entry"><small>${a.code}　·　中文 / English</small><button ${nav(i,3)}>改进列表（${ticket[i].length-inbox(i)}）</button></div>`
+}
+function render(){
+ const i=current,a=apps[i],b=apps[1-i];
+ $('today').innerHTML=todo();$('queue').innerHTML=queue();$('cards').innerHTML=cards();
+ $('title').textContent=a.name+' · 运营';
+ $('tabs').innerHTML=tabs.map((t,k)=>`<button id="tab${k}" ${nav(i,k)} aria-pressed="${tab===k}">${t}${k===2?' '+inbox(i):k===3?' '+(ticket[i].length-inbox(i)):''}</button>`).join('');
+ $('content').innerHTML=tab===0?listing(a,i):tab===1?traffic(a,b,i):feedback(a,i,tab===3);
+}
+document.addEventListener('click',e=>{
+ const btn=e.target.closest('button');if(!btn)return;
+ const d=btn.dataset;
+ let focus=btn.id;
+ if('app' in d){current=+d.app;tab=+d.tab;focus='tab'+tab}
+ else if('move' in d){order.reverse();focus=(order[0]===+d.move?'down':'up')+d.move;notify(apps[order[0]].name+' 已排在第一位')}
+ else if('copy' in d){notify(apps[+d.copy].name+' · 模拟复制\nhttps://apps.apple.com/cn/app/id'+(+d.copy?'000000002':'000000001')+'（示例）');return}
+ else if('pin' in d){pin[current]=!pin[current];notify('仅更新样稿中的推荐草稿')}
+ else if('pause' in d){paused[current]=!paused[current];pin[current]=false;notify(paused[current]?'已模拟暂停当前推荐，保留历史数据':'已恢复默认顺序')}
+ else if('step' in d){
+   const f=ticket[current][+d.step];f.step++;
+   if(f.step===1){tab=3;focus='target'+d.step;notify('已转为改进，可调整目标版本')}
+   if(f.step===3)focus='target'+d.step;
+ }
+ else if('undo' in d){ticket[current][+d.undo].step=0;tab=2;focus='convert'+d.undo;notify('已退回待评估')}
+ else if(btn.id==='reset'){reset();notify('已重置全部示例数据');return}
+ else return;
+ render();$(focus)?.focus({preventScroll:true});
+ if('app' in d||'step' in d||'undo' in d)$('details').scrollIntoView({block:'nearest'});
+});
+document.addEventListener('change',e=>{
+ if(e.target.matches('select[data-target]')){
+ const f=ticket[current][+e.target.dataset.target];f.target=e.target.value;
+ notify('目标版本已更新为 '+f.target);
+ }
+});
+$('reset').innerHTML=icon('back')+'重置演示';
+reset();
+</script>
+</body>
+</html>
+

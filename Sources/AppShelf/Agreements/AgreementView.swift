@@ -8,9 +8,11 @@ struct AgreementView: View {
     let focusID: UUID?
 
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(ShippingDesk.self) private var desk
     @State private var selected: AgreementGroup?
     @State private var editing: Agreement?
     @State private var preview: ReleaseBundle?
+    @State private var pages: AgreementPagesSession?
     private let checks = AgreementChecks.shared
 
     private var groups: [AgreementGroup] { AgreementGroup.choices(in: product.agreements) }
@@ -36,6 +38,24 @@ struct AgreementView: View {
                             Image(systemName: "plus").accessibilityLabel("新增语言、版本或资料")
                         }.help("新增语言、版本或资料")
                     }.id("top")
+                    if !product.archived {
+                        if StorePages.sharedFolder(for: product.bundleID) != nil {
+                            Button {
+                                pages = AgreementPagesSession(
+                                    store: store, product: product, version: group.version,
+                                    shipping: desk.session(for: product.id))
+                            } label: {
+                                Label("生成双语协议…", systemImage: "doc.text")
+                                    .frame(maxWidth: .infinity)
+                            }
+                            .controlSize(.large)
+                            .accessibilityIdentifier("agreement.pages")
+                            .help("准备、预览或发布隐私政策、用户协议和技术支持页。已有协议沿用原网址。")
+                        } else {
+                            Text("在卡片中填写有效的 Bundle ID 后，即可为应用生成双语协议。")
+                                .font(.callout).foregroundStyle(.secondary)
+                        }
+                    }
                     HStack {
                         let count = bundle.applicable.filter(\.isReady).count
                         let total = bundle.slots.filter { $0.record?.applicable != false }.count
@@ -103,6 +123,9 @@ struct AgreementView: View {
         }
         .sheet(item: $editing) { draft in
             AgreementEditor(store: store, product: product, draft: draft) { selected = $0 }
+        }
+        .sheet(item: $pages) { model in
+            AgreementPagesSheet(model: model)
         }
         .sheet(item: $preview) { initial in
             AgreementPreview(store: store, productID: product.id, initial: initial)

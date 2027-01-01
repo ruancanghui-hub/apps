@@ -277,6 +277,7 @@ extension PromoDraft {
         let listing = resource[channel]
         if !activeProductIDs.contains(resource.id) { return "产品已归档或解除关联，请停用入口和推荐" }
         if let stage = listing.stage, stage != .live { return "当前为\(stage.rawValue)，请关闭互推或核对上架状态" }
+        if channel == .ios && listing.identityConflict { return "商店 ID 与查询记录冲突，请先核对上架资料" }
         if listing.publisher.isEmpty || listing.publisher != developer { return "发行主体不一致或未填写" }
         if listing.market != market || !PromoCheck.market(market) { return "市场不一致或无效" }
         if !(0...18).contains(listing.age) { return "请确认最低适龄" }

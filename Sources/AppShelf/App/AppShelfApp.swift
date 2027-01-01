@@ -12,6 +12,8 @@ struct AppShelfApp: App {
     @NSApplicationDelegateAdaptor(ShelfDelegate.self) private var delegate
     @State private var store: LibraryStore
     @State private var promotion: PromoStudio
+    @State private var shipping: ShippingDesk
+    @State private var monetization: MonetizationStore
     @AppStorage("appearance") private var appearance = 0
     @AppStorage("quickMenu") private var quickMenu = true
 
@@ -23,6 +25,8 @@ struct AppShelfApp: App {
             }
         #endif
         _promotion = State(initialValue: PromoStudio(directory: directory))
+        _shipping = State(initialValue: ShippingDesk(folder: directory))
+        _monetization = State(initialValue: MonetizationStore(folder: directory))
         _store = State(initialValue: LibraryStore(folder: directory))
     }
 
@@ -35,6 +39,9 @@ struct AppShelfApp: App {
             LibraryView(store: store)
                 .task { await promotion.main.load() }
                 .environment(promotion)
+                .environment(monetization)
+                .environment(store)
+                .environment(shipping)
                 .preferredColorScheme(scheme)
                 .frame(minWidth: 950, minHeight: 625)
         }
@@ -45,6 +52,9 @@ struct AppShelfApp: App {
         }
         Window("应用运营", id: "growth") {
             GrowthCenter(store: store, studio: promotion)
+                .environment(promotion)
+                .environment(store)
+                .environment(shipping)
                 .preferredColorScheme(scheme)
                 .frame(minWidth: 885, minHeight: 590)
         }
@@ -58,6 +68,27 @@ struct AppShelfApp: App {
         .defaultSize(width: 1210, height: 800)
         .windowResizability(.contentMinSize)
         .keyboardShortcut("p", modifiers: [.command, .shift])
+        WindowGroup("一键上架", id: "shipping", for: UUID.self) { $id in
+            ShippingWindow(library: store, studio: promotion, desk: shipping, productID: id)
+                .preferredColorScheme(scheme)
+        }
+        .defaultSize(width: 1080, height: 770)
+        .windowResizability(.contentMinSize)
+        .commandsRemoved()
+        WindowGroup("上架填写资料", id: "shipping-document", for: UUID.self) { $id in
+            ShippingDocumentWindow(library: store, desk: shipping, productID: id)
+                .preferredColorScheme(scheme)
+        }
+        .defaultSize(width: 1120, height: 800)
+        .windowResizability(.contentMinSize)
+        .commandsRemoved()
+        WindowGroup("应用变现", id: "monetization", for: UUID.self) { $id in
+            MonetizationWindow(library: store, model: monetization, productID: id)
+                .preferredColorScheme(scheme)
+        }
+        .defaultSize(width: 790, height: 664)
+        .windowResizability(.contentMinSize)
+        .commandsRemoved()
         WindowGroup("推广工作室", id: "social", for: UUID.self) { $id in
             SocialWindow(store: store, promotion: promotion.main, productID: id)
                 .preferredColorScheme(scheme)

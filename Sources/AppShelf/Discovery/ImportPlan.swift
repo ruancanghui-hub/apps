@@ -80,6 +80,7 @@ struct ImportPlan {
         var products: [Product]
         var ignored: [String]
         var workspaces = 0
+        var linkedRoots = 0
         var sources = 0
         var skipped = 0
     }
@@ -123,12 +124,20 @@ struct ImportPlan {
             }
             var product = result.products[index]
             for workspace in row.candidate.workspaces where row.included.contains(workspace.path) {
-                guard
-                    !product.workspaces.contains(where: {
-                        $0.path == workspace.path || (!workspace.identity.isEmpty && $0.identity == workspace.identity)
-                    })
-                else {
-                    result.skipped += 1
+                if let match = product.workspaces.firstIndex(where: {
+                    $0.path == workspace.path || (!workspace.identity.isEmpty && $0.identity == workspace.identity)
+                }) {
+                    // An explicit rescan can authorize a parent repository, but
+                    // never rebind an existing directory or override a chosen root.
+                    let saved = product.workspaces[match]
+                    if saved.root.isEmpty, !workspace.root.isEmpty, saved.path == workspace.path,
+                        !saved.identity.isEmpty, saved.identity == workspace.identity
+                    {
+                        product.workspaces[match].root = workspace.root
+                        result.linkedRoots += 1
+                    } else {
+                        result.skipped += 1
+                    }
                     continue
                 }
                 product.workspaces.append(workspace)

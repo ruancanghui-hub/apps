@@ -2,14 +2,14 @@ import CryptoKit
 import Foundation
 
 enum GitReader {
-    static func snapshot(for location: Workspace.Location) async -> GitSnapshot {
+    static func snapshot(for location: Workspace.Location, scanRoot: String? = nil) async -> GitSnapshot {
         guard !Task.isCancelled else { return GitSnapshot(error: "已停止刷新") }
-        let identity = PathTools.identity(location.path)
-        guard !identity.isEmpty, location.identity.isEmpty || identity == location.identity else {
+        guard let stamp = RepositoryStamp(location, scanRoot: scanRoot) else {
             return GitSnapshot(error: "目录已移动或身份改变，请重新定位", directoryUnavailable: true)
         }
-        let root = location.root.nonEmpty ?? location.path
+        let root = stamp.root
         var state = await snapshot(at: location.path, within: root)
+        state.repositoryStamp = stamp
         // Foundation can abbreviate /private/tmp as /tmp. Retain the catalog
         // spelling only when both paths resolve to the same working tree.
         if !state.root.isEmpty, state.root != root {

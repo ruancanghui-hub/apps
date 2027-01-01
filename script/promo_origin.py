@@ -5,6 +5,7 @@ Only /v1/ objects can be accessed. Readers use the same URLs as the publisher.
 The only mutable object is current.json. See docs/互推部署.md.
 """
 import argparse
+from datetime import datetime, timezone
 import fcntl
 import hashlib
 import hmac
@@ -15,6 +16,7 @@ import os
 import re
 import tempfile
 import threading
+import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
@@ -30,6 +32,27 @@ MIME = {
     ".png": "image/png",
 }
 MAX_BYTES = 2 * 1024 * 1024
+SLOT_SECONDS = 300
+SLOTS_PER_DAY = 86400 // SLOT_SECONDS
+
+
+def destinations(root):
+    """Read the same visible routes for counting and coverage, never the private draft."""
+    pointer = json.loads((root / "current.json").read_bytes())
+    version = pointer["version"]
+    if not re.fullmatch(r"[a-z0-9-]{1,64}", version):
+        raise ValueError("Invalid pointer")
+    catalog = json.loads((root / "releases" / version / "catalog.json").read_bytes())
+    if catalog.get("version", version) != version:
+        raise ValueError("Catalog version mismatch")
+    for key, sections in catalog["views"].items():
+        if not re.fullmatch(r"[a-z0-9-]{1,64}/(?:ios|android)-main", key) or key in pointer["blockedSources"]:
+            continue
+        source, channel = key.split("/")
+        eligible = {code for section in sections for code in section["items"]
+                    if code != source and code + "/" + channel not in pointer["blockedItems"]}
+        if eligible:
+            yield key, eligible
 
 
 def tag(data):
@@ -92,9 +115,7 @@ class Objects(BaseHTTPRequestHandler):
             try:
                 with closing(self.server.metrics()) as db:
                     db.row_factory = sqlite3.Row
-                    rows = db.execute("""SELECT day, source, target, total FROM traffic
-                                         WHERE day >= date('now','-29 days') ORDER BY day DESC""")
-                    data = json.dumps([dict(row) for row in rows]).encode()
+                    data = json.dumps(self.server.totals(db)).encode()
             except sqlite3.Error:
                 return self.respond(503)
             return self.respond(200, data)
@@ -128,16 +149,8 @@ class Objects(BaseHTTPRequestHandler):
                     or not re.fullmatch(r"[a-z0-9-]{1,64}/(?:ios|android)-main", key)
                     or not re.fullmatch(r"[a-z0-9-]{0,64}", target)):
                 return self.respond(400)
-            root = self.server.root
-            pointer = json.loads((root / "current.json").read_bytes())
-            version = pointer["version"]
-            if not re.fullmatch(r"[a-z0-9-]{1,64}", version):
-                return self.respond(400)
-            catalog = json.loads((root / "releases" / version / "catalog.json").read_bytes())
-            source, channel = key.split("/")
-            eligible = {code for section in catalog["views"].get(key, []) for code in section["items"]
-                        if code != source and code + "/" + channel not in pointer["blockedItems"]}
-            if key in pointer["blockedSources"] or not eligible or (target and target not in eligible):
+            eligible = next((items for route, items in destinations(self.server.root) if route == key), None)
+            if not eligible or (target and target not in eligible):
                 return self.respond(400)
             with closing(self.server.metrics()) as db, db:
                 db.execute("""INSERT INTO traffic VALUES(date('now'), ?, ?, 1)
@@ -188,12 +201,62 @@ class Objects(BaseHTTPRequestHandler):
 
 
 class PromoOrigin(ThreadingHTTPServer):
+    last_sample = None
+
     def metrics(self):
         db = sqlite3.connect(self.root / ".traffic.sqlite")
         db.execute("""CREATE TABLE IF NOT EXISTS traffic(
                       day TEXT, source TEXT, target TEXT, total INTEGER,
                       PRIMARY KEY(day, source, target))""")
+        db.execute("""CREATE TABLE IF NOT EXISTS coverage(
+                      day TEXT, source TEXT, slot INTEGER, samples INTEGER,
+                      PRIMARY KEY(day, source))""")
         return db
+
+    def service_actions(self):
+        # One server-side sample per five-minute UTC slot. Never fabricate a
+        # page visit, and never reconstruct missed samples after a restart.
+        now = time.time()
+        current = int(now // SLOT_SECONDS)
+        if self.last_sample == current or not (self.root / "current.json").exists():
+            return
+        self.last_sample = current
+        try:
+            self.sample(now)
+        except (OSError, sqlite3.Error, ValueError, KeyError, TypeError, AttributeError):
+            # A broken catalog must not kill the origin or mark a day complete.
+            return
+
+    def sample(self, timestamp):
+        day = datetime.fromtimestamp(timestamp, timezone.utc).date().isoformat()
+        slot = int(timestamp // SLOT_SECONDS) % SLOTS_PER_DAY
+        routes = list(destinations(self.root))
+        with closing(self.metrics()) as db, db:
+            db.executemany("""INSERT INTO coverage VALUES(?, ?, ?, 1)
+                              ON CONFLICT(day,source) DO UPDATE SET
+                              samples=samples+1, slot=excluded.slot WHERE slot < excluded.slot""",
+                           ((day, key, slot) for key, _ in routes))
+            for table in ("traffic", "coverage"):
+                db.execute(f"DELETE FROM {table} WHERE day < date('now','-29 days')")
+
+    @staticmethod
+    def totals(db):
+        # Zero visits can be represented only if every slot was observed. Keep
+        # the original array shape, adding coverage to the visits row only.
+        rows = db.execute("""WITH observed AS (
+            SELECT day, source FROM coverage WHERE samples=? AND day < date('now')
+              AND day >= date('now','-29 days')
+        )
+        SELECT t.day, t.source, t.target, t.total, observed.day IS NOT NULL
+          FROM traffic t LEFT JOIN observed USING(day, source)
+          WHERE t.day BETWEEN date('now','-29 days') AND date('now')
+        UNION ALL
+        SELECT o.day, o.source, '', 0, 1 FROM observed o
+          WHERE NOT EXISTS (SELECT 1 FROM traffic t WHERE t.day=o.day AND t.source=o.source AND t.target='')
+        ORDER BY 1 DESC""", (SLOTS_PER_DAY,))
+        return [dict(day=day, source=source, target=target, total=total,
+                     **({} if target else {"covered": bool(covered)}))
+                for day, source, target, total, covered in rows]
 
     def __init__(self, root, token_file, port=8788):
         self.root = Path(root).resolve()

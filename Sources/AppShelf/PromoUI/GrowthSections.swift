@@ -5,116 +5,242 @@ struct StoreProgress: View {
     @Binding var listing: PromoListing
     let model: PromoWorkspace
     let bundle: String
-    @State private var match: GrowthAPI.Lookup.Match?
-    @State private var lookupStatus = ""
+    @State private var market = ""
     @State private var checking = false
+    @State private var status = ""
+    @State private var manualURL = ""
+    @State private var manualVersion = ""
+    @State private var removal = false
+    @State private var switchTo: StoreCheck?
+    @State private var manual = false
+    @State private var proposed: StoreCheck?
+    @State private var task: Task<Void, Never>?
 
     var body: some View {
-        Section(channel.title) {
-            Picker(
-                "上架状态",
-                selection: Binding(
-                    get: { listing.status },
-                    set: { state in
-                        listing.stage = state
-                        if state != .live {
-                            listing.source = false
-                            listing.target = false
-                            listing.verifiedAt = nil
-                        }
-                    })
-            ) {
-                ForEach(ReleaseStage.allCases, id: \.self) { Text($0.rawValue).tag($0) }
-            }.pickerStyle(.segmented)
-            TextField("版本", text: Binding(get: { listing.releaseVersion ?? "" }, set: { listing.releaseVersion = $0 }))
-            TextField("市场代码（如 cn / us）", text: $listing.market)
-            if channel == .ios && !bundle.isEmpty {
-                Button("向 Apple 查询 \(bundle)") {
-                    let market = listing.market
-                    checking = true
-                    match = nil
-                    lookupStatus = ""
-                    Task {
-                        defer { checking = false }
-                        do {
-                            let found = try await GrowthAPI.lookup(bundle, market: market)
-                            if market == listing.market { match = found }
-                        } catch { lookupStatus = error.localizedDescription }
-                    }
-                }.disabled(checking)
-                    .onChange(of: listing.market) {
-                        match = nil
-                        lookupStatus = ""
-                    }
-                if checking { ProgressView().controlSize(.small) }
-                if !lookupStatus.isEmpty { Text(lookupStatus).foregroundStyle(.secondary) }
-                if let found = match {
-                    let url = "https://apps.apple.com/\(listing.market)/app/id\(found.trackId)"
-                    Text("\(found.trackName) · \(found.version) · \(url)").textSelection(.enabled)
-                    Button("采用在售版本、链接并标记已上架") {
-                        if listing.destination(.ios)?.id != String(found.trackId) { listing.storeURL = url }
-                        listing.releaseVersion = found.version
-                        listing.stage = .live
-                        match = nil
-                    }
-                }
-            }
-            TextField("商店详情链接", text: $listing.storeURL)
-            if let destination = listing.destination(channel), let url = URL(string: listing.storeURL) {
+        Section("App Store · 当前在售") {
+            if let url = listing.publicLink(for: bundle) {
                 HStack {
-                    Text(destination.id).textSelection(.enabled).foregroundStyle(.secondary)
+                    Text("\(listing.market.uppercased()) · \(listing.releaseVersion ?? "版本未登记")").bold()
+                    if let snapshot = listing.storefront {
+                        Label(snapshot.ratingLabel, systemImage: "star.fill").foregroundStyle(.secondary)
+                    }
                     Spacer()
-                    Button("复制链接") { model.copy(listing.storeURL) }
                     Link("打开商店", destination: url)
+                    Button("复制链接") { model.copy(url.absoluteString) }
                 }
-            } else if !listing.storeURL.isEmpty || listing.status == .live {
-                Text("请填写与市场匹配的官方 HTTPS 详情页。").foregroundStyle(.orange)
+                Text(url.absoluteString).textSelection(.enabled).foregroundStyle(.secondary)
+                if let snapshot = listing.storefront {
+                    Text(
+                        [snapshot.trackName, snapshot.sellerName, snapshot.trackContentRating].compactMap { $0 }.joined(
+                            separator: " · "))
+                }
+                if listing.needsCheck {
+                    Text("最近一次查询未能确认此地区的在售状态，已保留上次资料。").foregroundStyle(.orange)
+                }
+                Button("登记已下架…", role: .destructive) { removal = true }
+            } else {
+                Text(listing.status == .removed ? "已下架" : (listing.status == .live ? "包标识或链接已改变，请重新核对。" : "尚未确认在售版本"))
+                    .foregroundStyle(.secondary)
             }
-            TextField(
-                "下一步 / 驳回原因", text: Binding(get: { listing.releaseNote ?? "" }, set: { listing.releaseNote = $0 }),
-                axis: .vertical)
+            HStack {
+                Text("市场").fixedSize()
+                TextField("cn", text: $market).labelsHidden().frame(width: 52)
+                    .accessibilityLabel("市场代码")
+                Button(checking ? "查询中…" : "向 Apple 查询") { lookup() }
+                    .disabled(checking || bundle.isEmpty)
+                Text(bundle).font(.caption).lineLimit(1).truncationMode(.middle)
+                Spacer()
+                Button("手动登记…") {
+                    manualVersion = listing.releaseVersion ?? ""
+                    manualURL = listing.storeURL
+                    manual = true
+                }
+            }
+            if !status.isEmpty { Text(status).foregroundStyle(.secondary) }
+            if let check = proposed, let match = check.match, check.market == market.lowercased() {
+                HStack {
+                    Text("\(match.trackName) · \(match.version) · \(match.ratingLabel)")
+                    Spacer()
+                    Button("采用查询结果") { accept(check) }
+                }
+            }
+            ForEach((listing.checks ?? [:]).keys.sorted(), id: \.self) { key in
+                if let check = listing.checks?[key], check.bundleID == bundle {
+                    HStack {
+                        Text(key.uppercased()).bold().frame(width: 30)
+                        if let match = check.match {
+                            Text("\(match.version) · \(match.ratingLabel)")
+                            if listing.market != key || listing.publicLink(for: bundle) == nil || listing.needsCheck {
+                                Button("切换…") { switchTo = check }
+                            }
+                        } else {
+                            Text(check.error ?? "公开商店未查到").lineLimit(2)
+                        }
+                        Spacer()
+                        Text(check.checkedAt, format: .dateTime.month().day().hour().minute()).foregroundStyle(
+                            .secondary)
+                    }.font(.callout)
+                }
+            }
         }
+        .onAppear { market = listing.market }
+        .onDisappear {
+            task?.cancel()
+            checking = false
+        }
+        .alert("确认已在该市场下架？", isPresented: $removal) {
+            Button("登记下架", role: .destructive) {
+                listing.stage = .removed
+                listing.source = false
+                listing.target = false
+                listing.verifiedAt = nil
+                model.toast("已更新本机记录，请在互推中心核实线上暂停。")
+            }
+            Button("取消", role: .cancel) {}
+        } message: {
+            Text("请先在互推中心暂停线上入口和推荐。此次修改只更新本地，不影响实际 App Store 状态。")
+        }
+        .alert(
+            "切换商店记录？", isPresented: Binding(get: { switchTo != nil }, set: { if !$0 { switchTo = nil } }),
+            presenting: switchTo
+        ) { check in
+            Button("采用记录") { accept(check, confirmed: true) }
+            Button("取消", role: .cancel) {}
+        } message: { check in
+            Text(
+                "切换到 \(check.market.uppercased()) · \(check.match?.trackName ?? "")。变更市场或 ID 会关闭本地互推资格，需要重新核验。请先核实旧入口已暂停。"
+            )
+        }
+        .sheet(isPresented: $manual) { manualForm }
+        Section(listing.status == .live ? "下一版 · 不影响在售版本" : "上架队列") {
+            if let initial = listing.plan {
+                SubmissionEditor(plan: Binding(get: { listing.plan ?? initial }, set: { listing.nextRelease = $0 }))
+                if listing.publicLink(for: bundle) != nil, !initial.version.trimmed.isEmpty,
+                    initial.version.trimmed == listing.releaseVersion
+                {
+                    Button("确认此版本已在售，移到发布历史") {
+                        listing.nextRelease = initial
+                        listing.completeRelease()
+                    }
+                }
+            } else {
+                Button(listing.status == .live ? "安排下一版" : "加入上架队列") { listing.nextRelease = ReleasePlan() }
+            }
+        }
+        if let history = listing.released, !history.isEmpty {
+            Section("已发布版本") {
+                ForEach(history.indices, id: \.self) { index in
+                    let plan = history[index]
+                    LabeledContent(plan.version, value: plan.publishedAt?.formatted() ?? "")
+                }
+            }
+        }
+    }
+
+    private var manualForm: some View {
+        var candidate = listing
+        candidate.market = market.lowercased().trimmed
+        candidate.storeURL = manualURL.trimmed
+        let dest = candidate.destination(.ios)
+        return VStack(alignment: .leading, spacing: 15) {
+            Text("手动登记已核对的在售版本").font(.title2.bold())
+            TextField("市场代码，如 cn 或 us", text: $market)
+            TextField("https://apps.apple.com/cn/app/id…", text: $manualURL)
+            TextField("当前在售版本", text: $manualVersion)
+            Text("请在商店核对应用归属。修改地区或 ID 后需重新核验互推资格。").foregroundStyle(.secondary)
+            if let dest { Text("App ID · \(dest.id)") } else { Text("需要与市场相符的 Apple 官方详情链接。").foregroundStyle(.orange) }
+            HStack {
+                Spacer()
+                Button("取消") {
+                    market = listing.market
+                    manual = false
+                }.keyboardShortcut(.cancelAction)
+                Button("确认在售") {
+                    let old = listing
+                    var value = candidate
+                    value.nextRelease = old.plan
+                    if old.destination(.ios)?.id != dest?.id || value.market != old.market
+                        || (old.storefront != nil && old.storefront?.bundleId != bundle)
+                    {
+                        value.source = false
+                        value.target = false
+                        value.verifiedAt = nil
+                        value.storefront = nil
+                        value.publisher = ""
+                        value.age = -1
+                    }
+                    value.releaseVersion = manualVersion.trimmed
+                    value.stage = .live
+                    if value.nextRelease == ReleasePlan(phase: .verifying) { value.nextRelease = nil }
+                    value.completeRelease()
+                    listing = value
+                    manual = false
+                }.disabled(dest == nil || manualVersion.trimmed.isEmpty).keyboardShortcut(.defaultAction)
+            }
+        }.textFieldStyle(.roundedBorder).padding(24).frame(width: 500)
+    }
+
+    private func lookup() {
+        market = market.trimmed.lowercased()
+        let region = market
+        checking = true
+        status = ""
+        proposed = nil
+        task = Task {
+            defer { checking = false }
+            do {
+                let result = try await GrowthAPI.storeCheck(bundle, market: region)
+                guard !Task.isCancelled, region == market else { return }
+                if result.match != nil {
+                    proposed = result
+                } else {
+                    status = "该区未查到此包标识，已保留上次资料。"
+                    listing.register([result], for: bundle)
+                }
+            } catch { if !Task.isCancelled { status = error.localizedDescription } }
+        }
+    }
+    private func accept(_ check: StoreCheck, confirmed: Bool = false) {
+        guard listing.adopt(check, allowSwitch: confirmed) else {
+            switchTo = check
+            return
+        }
+        market = listing.market
+        proposed = nil
+        status = "在售记录已更新"
     }
 }
 
-struct TrafficSummary: View {
-    let channel: PromoChannel
-    let resource: PromoResource
-    let rows: [TrafficRow]
-    let resources: [PromoResource]
-
-    private func ranking(_ label: String, _ events: [TrafficRow], by key: KeyPath<TrafficRow, String>) -> some View {
-        let groups = Dictionary(grouping: events) { $0[keyPath: key] }.mapValues { $0.reduce(0) { $0 + $1.total } }
-        return VStack(alignment: .leading, spacing: 5) {
-            Text(label).font(.callout.bold())
-            if groups.isEmpty { Text("暂无点击").foregroundStyle(.secondary) }
-            ForEach(groups.keys.sorted { groups[$0, default: 0] > groups[$1, default: 0] }, id: \.self) { value in
-                let code = String(value.prefix { $0 != "/" })
-                LabeledContent(
-                    resources.first { $0.code == code }?.name ?? code, value: "\(groups[value, default: 0]) 次")
+private struct SubmissionEditor: View {
+    @Binding var plan: ReleasePlan
+    var body: some View {
+        Picker("进度", selection: $plan.phase) {
+            ForEach(SubmissionPhase.allCases, id: \.self) { Text($0.rawValue).tag($0) }
+        }
+        TextField("计划版本", text: $plan.version)
+        TextField("构建号", text: $plan.build)
+        TextField("下一步 / 阻塞原因", text: $plan.note, axis: .vertical)
+        if let due = plan.due {
+            HStack {
+                DatePicker(
+                    "下次检查", selection: Binding(get: { plan.due ?? due }, set: { plan.due = $0 }),
+                    displayedComponents: .date)
+                Button("移除日期") { plan.due = nil }
+            }
+        } else {
+            Button("设置检查日期") { plan.due = .now }
+        }
+        DisclosureGroup("上架检查 · \(plan.completed.count) / \(ReleasePlan.checklist.count)") {
+            ForEach(ReleasePlan.checklist, id: \.self) { item in
+                Toggle(
+                    item,
+                    isOn: Binding(
+                        get: { plan.completed.contains(item) },
+                        set: {
+                            if $0 { plan.completed.insert(item) } else { plan.completed.remove(item) }
+                        }))
             }
         }
-    }
-
-    var body: some View {
-        let sent = rows.filter { $0.source == resource.key(channel) }
-        let views = sent.filter { $0.target.isEmpty }.reduce(0) { $0 + $1.total }
-        let clicks = sent.filter { !$0.target.isEmpty }
-        let total = clicks.reduce(0) { $0 + $1.total }
-        let received = rows.filter { $0.target == resource.code && $0.source.hasSuffix("/" + channel.rawValue) }
-        VStack(alignment: .leading, spacing: 10) {
-            Text(channel.title).font(.headline)
-            Text(
-                "作品页访问 \(views)   ·   导出点击 \(total)   ·   每次访问点击 \(views == 0 ? "—" : String(format: "%.2f", Double(total) / Double(views)))"
-            )
-            .monospacedDigit()
-            HStack(alignment: .top, spacing: 24) {
-                ranking("带给其他应用", clicks, by: \.target).frame(maxWidth: .infinity, alignment: .leading)
-                ranking("其他应用带来", received, by: \.source).frame(maxWidth: .infinity, alignment: .leading)
-            }
-            ranking(
-                "全架导流排行", rows.filter { !$0.target.isEmpty && $0.source.hasSuffix("/" + channel.rawValue) },
-                by: \.source)
-        }.padding(.vertical, 6)
+        Link("前往 App Store Connect", destination: URL(string: "https://appstoreconnect.apple.com/apps")!)
     }
 }

@@ -31,6 +31,8 @@ def request(path, public):
 def check(public, published):
     endpoint = "https://aigrowpark.com/v1/" if public else "http://127.0.0.1:8788/v1/"
     print("正在只读核验", endpoint)
+    status, _, _ = request("metrics", public)
+    require(status == 401, f"匿名请求 metrics 应为 401，实际 HTTP {status}。请核对 /v1/ 路由与认证。")
     for path, types in [
         ("", {"text/html"}), ("index.html", {"text/html"}),
         ("app.js", {"application/javascript", "text/javascript"}), ("style.css", {"text/css"}),
@@ -45,6 +47,7 @@ def check(public, published):
         print("PASS · 尚无当前版本，等待 Mac 首次发布。")
         return
     require(status == 200, f"current.json 返回 HTTP {status}")
+    require(headers.get_content_type() == "application/json", "current.json 类型异常，请检查网页回退")
     require("no-store" in headers.get("Cache-Control", "").lower(), "current.json 需禁用缓存")
     require(re.fullmatch(r'"[^"\s,]+"', headers.get("ETag", "")), "current.json 缺少强 ETag")
     pointer = json.loads(data)
@@ -54,6 +57,7 @@ def check(public, published):
     prefix = "releases/" + version + "/"
     status, headers, data = request(prefix + "catalog.json", public)
     require(status == 200, f"catalog.json 返回 HTTP {status}")
+    require(headers.get_content_type() == "application/json", "catalog.json 类型异常")
     require(re.fullmatch(r'"[^"\s,]+"', headers.get("ETag", "")), "catalog.json 缺少强 ETag")
     catalog = json.loads(data)
     require(catalog["schema"] == 1 and catalog["version"] == version, "清单与指针版本不一致")

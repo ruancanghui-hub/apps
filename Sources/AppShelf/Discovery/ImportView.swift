@@ -241,6 +241,7 @@ struct ImportView: View {
             let savedRoots = Array(Set(store.roots + roots)).sorted()
             if store.replaceLibrary(products: result.products, roots: savedRoots, ignored: result.ignored) {
                 var text = "新增 \(result.workspaces) 个工作区，\(result.sources) 项协议来源"
+                if result.linkedRoots > 0 { text += "，更新 \(result.linkedRoots) 个 Git 关联" }
                 if result.skipped > 0 { text += "，保留 \(result.skipped) 条已有记录" }
                 store.toast(text)
                 dismiss()

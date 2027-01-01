@@ -5,6 +5,33 @@ import Foundation
 /// A reusable scene. Text shaping, image sampling, gradients and shadows are laid
 /// out once; each movie frame composites these layers with the live footage.
 struct CampaignArtwork {
+    /// A still for a landscape promotion. Keep the title and icon together in
+    /// the central crop of a wide header, away from the controls at its edges.
+    static func banner(icon: CGImage, title: String, subtitle: String, header: Bool) throws -> CGImage {
+        let size = header ? CGSize(width: 3840, height: 1646) : CGSize(width: 1920, height: 1280)
+        let bounds = CGRect(origin: .zero, size: size)
+        let style: CampaignStyle = header ? .night : .calm
+        let palette = CampaignPalette(source: nil, icon: icon, style: style, platform: .x)
+        let type = CampaignType(palette: palette, style: style)
+        let frame = CGRect(x: header ? 2200 : 1150, y: bounds.midY - (header ? 260 : 300),
+                           width: header ? 520 : 600, height: header ? 520 : 600)
+        let card = try CampaignCard(image: icon, name: title, frame: frame, index: 0, palette: palette, isIcon: true)
+        return try surface(size) { canvas in
+            palette.backdrop(in: canvas, bounds: bounds, stage: frame.insetBy(dx: -280, dy: -280),
+                             art: nil, style: style, index: header ? 0 : 1)
+            card.draw(in: canvas, stage: frame, entrance: 0, drift: 0)
+            let left: CGFloat = header ? 1120 : 148
+            let width = frame.minX - left - 100
+            let y = bounds.midY + (subtitle.isEmpty ? 0 : 100)
+            type.draw(title, in: CGRect(x: left, y: y - 180, width: width, height: 360),
+                      canvas: canvas, size: 164, lines: 2, centered: false, display: true)
+            if !subtitle.isEmpty {
+                type.draw(subtitle, in: CGRect(x: left, y: bounds.midY - 280, width: width, height: 164),
+                          canvas: canvas, size: 63, lines: 2, centered: false, display: false)
+            }
+        }
+    }
+
     let film: CampaignFilm?
     var size: CGSize { bounds.size }
     private let bounds: CGRect

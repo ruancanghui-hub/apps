@@ -151,6 +151,11 @@ struct PromoHTTPS: PromoTransport {
             }
         case "style.css":
             guard mime == "text/css" else { throw PromoPublishError("样式表应使用 text/css 类型。") }
+        case _ where path == "current.json" || path.hasSuffix("/catalog.json"):
+            guard mime == "application/json" else {
+                throw PromoPublishError(
+                    "\(path) 返回 \(mime.isEmpty ? "未知类型" : mime)，应为 application/json。请检查 /v1/ 路由和网页回退。")
+            }
         default: break
         }
         let tag = response.value(forHTTPHeaderField: "ETag")

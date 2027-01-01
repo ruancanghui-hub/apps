@@ -5,12 +5,15 @@ import secrets
 import sys
 import tempfile
 import threading
+import time
 import unittest
+from contextlib import closing
+from datetime import datetime, timezone
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "script"))
-from promo_origin import PromoOrigin
+from promo_origin import PromoOrigin, SLOT_SECONDS, SLOTS_PER_DAY
 
 
 class OriginTests(unittest.TestCase):
@@ -57,6 +60,47 @@ class OriginTests(unittest.TestCase):
         status, headers, data = self.send("GET", "metrics", headers=self.auth)
         self.assertEqual((status, headers["Cache-Control"]), (200, "no-store"))
         self.assertEqual({row["target"]: row["total"] for row in json.loads(data)}, {"": 2, "c": 1})
+
+    def test_real_source_and_target_clicks_and_emergency_stop(self):
+        views = {"a/ios-main": [{"items": ["b"]}], "b/ios-main": [{"items": ["a"]}]}
+        pointer = {"version": "r1", "blockedItems": [], "blockedSources": []}
+        self.send("PUT", "releases/r1/catalog.json", json.dumps({"views": views}), self.create)
+        self.send("PUT", "current.json", json.dumps(pointer), self.create)
+
+        def event(source, target):
+            payload = json.dumps({"key": source + "/ios-main", "target": target})
+            return self.send("POST", "events", payload, {"Content-Type": "application/json"})[0]
+
+        for source, target in [("a", "")]*2 + [("a", "b")]*3 + [("b", ""), ("b", "a")]:
+            self.assertEqual(event(source, target), 204)
+        _, headers, _ = self.send("GET", "current.json")
+        pointer["blockedItems"] = ["b/ios-main"]
+        self.send("PUT", "current.json", json.dumps(pointer), {**self.auth, "If-Match": headers["ETag"]})
+        self.assertEqual(event("a", "b"), 400)
+        self.assertEqual(event("a", ""), 400)
+        rows = json.loads(self.send("GET", "metrics", headers=self.auth)[2])
+        self.assertEqual({(r["source"], r["target"]): r["total"] for r in rows}, {
+            ("a/ios-main", ""): 2, ("a/ios-main", "b"): 3, ("b/ios-main", ""): 1, ("b/ios-main", "a"): 1})
+        self.assertTrue(all(not r["covered"] for r in rows if not r["target"]))
+
+    def test_zero_visit_requires_complete_server_sampling_even_after_restart(self):
+        views = {"a/ios-main": [{"items": ["b"]}], "b/ios-main": [{"items": ["a"]}]}
+        pointer = {"version": "r1", "blockedItems": ["a/ios-main"], "blockedSources": []}
+        self.send("PUT", "releases/r1/catalog.json", json.dumps({"views": views}), self.create)
+        self.send("PUT", "current.json", json.dumps(pointer), self.create)
+        yesterday = (int(time.time()) // 86400 - 1) * 86400
+        day = datetime.fromtimestamp(yesterday, timezone.utc).date().isoformat()
+        with closing(self.server.metrics()) as db, db:
+            db.execute("INSERT INTO coverage VALUES (?, 'a/ios-main', ?, ?)",
+                       (day, SLOTS_PER_DAY - 2, SLOTS_PER_DAY - 1))
+        # Repeated samples within the same window cannot stand in for a missing one.
+        self.server.sample(yesterday + (SLOTS_PER_DAY - 2) * SLOT_SECONDS)
+        self.assertEqual(json.loads(self.send("GET", "metrics", headers=self.auth)[2]), [])
+        self.server.sample(yesterday + (SLOTS_PER_DAY - 1) * SLOT_SECONDS)
+        self.assertEqual(json.loads(self.send("GET", "metrics", headers=self.auth)[2]), [
+            {"day": day, "source": "a/ios-main", "target": "", "total": 0, "covered": True}])
+        with closing(self.server.metrics()) as db:
+            self.assertEqual(db.execute("SELECT count(*) FROM coverage WHERE source='b/ios-main'").fetchone(), (0,))
 
     def test_store_immutable_files_and_read_index(self):
         for path, content_type in [

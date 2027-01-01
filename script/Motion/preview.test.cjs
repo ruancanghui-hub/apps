@@ -3,15 +3,16 @@
 const { test, before, after } = require('node:test');
 const assert = require('node:assert/strict');
 const { chromium } = require('playwright');
-const { readFileSync, writeFileSync, mkdirSync, existsSync, symlinkSync, mkdtempSync, rmSync } = require('node:fs');
+const { readdirSync, readFileSync, writeFileSync, mkdirSync, existsSync, symlinkSync, mkdtempSync, rmSync } = require('node:fs');
 const { join, resolve } = require('node:path');
 const { pathToFileURL } = require('node:url');
 
 const root = resolve(__dirname, '../..');
 const assets = join(root, 'dist/推广素材');
-const prior = join(assets, 'LessDo-七平台');
+const prior = process.env.MOTION_FIXTURE || (existsSync(assets) &&
+    readdirSync(assets).filter(n=>n.includes('-交互短片')).map(n=>join(assets,n)).find(p=>existsSync(join(p,'同屏.mp4'))));
 const names = ['抖音','Facebook','快手','YouTube'];
-const times = [0, 2.75, 8.25, 14.5];
+
 const capture = process.env.MOTION_CAPTURE === '1';
 let browser, fixture, pageURL, data;
 const final = process.env.MOTION_EXPORT;
@@ -27,14 +28,15 @@ before(async () => {
   } else {
     const template = readFileSync(join(root, 'Sources/AppShelf/CampaignResources/MotionPreview.html'),'utf8');
     assert.equal(template.split('__MOTION_DATA__').length, 2);
+    assert.ok(prior, '请设置 MOTION_EXPORT 指向一个已导出的交互短片目录');
     data = names.map(name => {
       const source = join(prior, name);
       symlinkSync(source, join(fixture, name), 'dir');
       const [title,...paragraphs] = readFileSync(join(source,'文案.txt'),'utf8').trim().split('\n\n');
       const script = JSON.parse(readFileSync(join(source,'分镜.json'),'utf8'));
-      return { name,title,body:paragraphs.join('\n\n'),chapters:script.scenes.map((s,i) => ({title:s.headline,time:times[i]})) };
+      return { name,brand:script.brand,title,body:paragraphs.join('\n\n'),chapters:script.chapters };
     });
-    symlinkSync(join(assets, 'LessDo-四平台同屏.mp4'), join(fixture, '同屏.mp4'));
+    symlinkSync(join(prior, '同屏.mp4'), join(fixture, '同屏.mp4'));
     const file = join(fixture,'index.html');
     const json = JSON.stringify(data).replaceAll('<','\\u003c');
     writeFileSync(file,template.replace('__MOTION_DATA__', () => json));
@@ -71,6 +73,13 @@ async function photo(page,name) {
 test('offline player follows the selected film and the exact times of its four scenes', async t => {
   const p = await setup(t);
   assert.deepEqual(await p.locator('#tracks button').allTextContents(),names);
+  assert.equal(await p.locator('#brandName').textContent(),data[0].brand);
+  if (final) for(const cut of data){
+    const folder=join(final, cut.name);
+    assert.equal(readFileSync(join(folder,'文案.txt'),'utf8'),[cut.title,cut.body].join('\n\n'));
+    assert.deepEqual(JSON.parse(readFileSync(join(folder,'分镜.json'),'utf8')).chapters.map(c=>c.time),
+                     cut.chapters.map(c=>c.time));
+  }
   const film = p.locator('#film');
   assert.equal(await film.evaluate(v=>v.paused), true);
   assert.equal(await film.getAttribute('poster'), '抖音/slide-01.png');

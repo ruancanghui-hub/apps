@@ -27,11 +27,11 @@ struct PromoFiles: Sendable {
             try Data(contentsOf: Self.site.appending(path: file)).write(
                 to: preview.appending(path: file), options: .atomic)
         }
-        let notebook =
+        var notebook =
             fm.fileExists(atPath: data.path)
             ? try JSONDecoder().decode(PromoNotebook.self, from: Data(contentsOf: data)) : PromoNotebook()
         let resources = notebook.draft.resources
-        guard notebook.schema == 1, Set(resources.map(\.id)).count == resources.count,
+        guard [1, 2].contains(notebook.schema), Set(resources.map(\.id)).count == resources.count,
             Set(resources.map(\.code)).count == resources.count,
             resources.allSatisfy({
                 $0.code.range(of: "^[a-z0-9-]{1,64}$", options: .regularExpression) != nil
@@ -39,6 +39,11 @@ struct PromoFiles: Sendable {
             })
         else {
             throw PromoFailure("草稿版本或资源标识异常，已停止写入。")
+        }
+        if notebook.schema == 1 {
+            let backup = folder.appending(path: "Studio-before-v2.json")
+            if !fm.fileExists(atPath: backup.path) { try fm.copyItem(at: data, to: backup) }
+            notebook.schema = 2
         }
         return (notebook, try imageNames())
     }

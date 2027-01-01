@@ -147,6 +147,7 @@ final class LibraryStore {
         // The editor, import sheet and settings also use this path for metadata
         // changes. Keep the snapshots and observers of unchanged workspaces.
         let previous = liveLocations
+        let unlinked = Set(self.products.flatMap(\.workspaces).filter { $0.root.isEmpty }.map(\.id))
         guard commit(incoming) else { return false }
         if previous != liveLocations {
             libraryGeneration = UUID()
@@ -154,12 +155,35 @@ final class LibraryStore {
             refreshAll()
         } else if snapshots.isEmpty {
             refreshIfNeeded()
+        } else if !unlinked.isEmpty {
+            // Linking the project itself keeps the same read boundary. Refresh
+            // it immediately when the editor or import sheet confirms the link.
+            let linked = self.products.filter { !$0.archived }.flatMap(\.workspaces)
+                .filter { unlinked.contains($0.id) && !$0.root.isEmpty }.map(\.location)
+            if let first = linked.first {
+                if refreshing {
+                    refreshAll(priority: first.id)
+                } else {
+                    schedule(linked, priority: first.id, fullPass: false)
+                }
+            }
         }
         return true
     }
 
     private var liveLocations: Set<Workspace.Location> {
         Set(products.lazy.filter { !$0.archived }.flatMap(\.workspaces).map(\.location))
+    }
+
+    private var scanBoundaries: [Workspace.Location: String] {
+        var result = [Workspace.Location: String]()
+        for product in products where !product.archived {
+            for space in product.workspaces where space.root.isEmpty && !space.identity.isEmpty {
+                result[space.location] = roots.filter { space.path == $0 || space.path.hasPrefix($0 + "/") }
+                    .max { $0.count < $1.count }
+            }
+        }
+        return result
     }
 
     private func invalidate(_ ids: Set<UUID>) {
@@ -183,7 +207,7 @@ final class LibraryStore {
         return commit(changed)
     }
 
-    private func commit(_ value: Catalog) -> Bool {
+    private func commit(_ value: Catalog, preserving linked: Set<UUID> = []) -> Bool {
         guard let database else {
             toast("本地资料库不可用，未保存")
             return false
@@ -193,7 +217,7 @@ final class LibraryStore {
             let previous = Set(products.flatMap(\.workspaces).map(\.location))
             let remaining = Set(value.products.flatMap(\.workspaces).map(\.location))
             let removed = previous.subtracting(remaining)
-            invalidate(Set(removed.map(\.id)))
+            invalidate(Set(removed.map(\.id)).subtracting(linked))
             library = value
             return true
         } catch {
@@ -250,6 +274,29 @@ final class LibraryStore {
         } catch { return }
     }
 
+    func followRepositoryChanges(interval: Duration = .seconds(2)) async {
+        while !Task.isCancelled {
+            await refreshChangedRepositories()
+            do {
+                try await Task.sleep(for: interval)
+            } catch { return }
+        }
+    }
+
+    func refreshChangedRepositories() async {
+        guard !Task.isCancelled, !refreshing else { return }
+        let before = snapshots
+        let changed = await RepositoryStamp.changed(liveLocations, since: before, scanRoots: scanBoundaries)
+        guard !Task.isCancelled, !refreshing, !changed.isEmpty else { return }
+        // A manual read, a full refresh or a catalog edit can win while the
+        // filesystem probe is off the main actor. Never restart those reads.
+        let current = liveLocations
+        let pending = changed.filter {
+            current.contains($0) && directReads[$0] == nil && snapshots[$0.id]?.checkedAt == before[$0.id]?.checkedAt
+        }
+        if !pending.isEmpty { schedule(pending, priority: nil, fullPass: false) }
+    }
+
     func refreshAll(priority: UUID? = nil) {
         let live = products.filter { !$0.archived }
         var spaces = live.compactMap { $0.active?.location }
@@ -268,18 +315,23 @@ final class LibraryStore {
         serial += 1
         let token = serial
         refreshing = true
+        let boundaries = scanBoundaries
         refreshJob = Task(priority: .utility) {
             await withTaskGroup(of: (Workspace.Location, GitSnapshot).self) { group in
                 var next = spaces.makeIterator()
                 for _ in 0..<3 {
                     guard let location = next.next() else { break }
-                    _ = group.addTaskUnlessCancelled { (location, await GitReader.snapshot(for: location)) }
+                    _ = group.addTaskUnlessCancelled {
+                        (location, await GitReader.snapshot(for: location, scanRoot: boundaries[location]))
+                    }
                 }
                 var batch: [(Workspace.Location, GitSnapshot)] = []
                 for await result in group {
                     guard !Task.isCancelled else { return }
                     if let location = next.next() {
-                        _ = group.addTaskUnlessCancelled { (location, await GitReader.snapshot(for: location)) }
+                        _ = group.addTaskUnlessCancelled {
+                            (location, await GitReader.snapshot(for: location, scanRoot: boundaries[location]))
+                        }
                     }
                     batch.append(result)
                     if result.0.id == priority || batch.count >= 10 {
@@ -306,11 +358,19 @@ final class LibraryStore {
         var search = queryGit
         var changed = false
         var indexChanged = false
+        var localRoots = [UUID: String]()
         for (location, state) in batch {
             guard current.contains(location), token > (latest[location.id] ?? 0) else { continue }
+            if let resolved = state.repositoryStamp?.root, resolved != location.root {
+                guard let allowed = scanBoundaries[location],
+                      resolved == allowed || resolved.hasPrefix(allowed + "/") else { continue }
+            }
             latest[location.id] = token
             updated[location.id] = state
             gitState(location.id).publish(state)
+            if state.error == nil, state.root == state.repositoryStamp?.root, !location.identity.isEmpty {
+                localRoots[location.id] = state.root
+            }
             if !state.matchesQueryFields(of: search[location.id]) {
                 search[location.id] = state.matchesQueryFields(of: nil) ? nil : state
                 indexChanged = true
@@ -319,6 +379,26 @@ final class LibraryStore {
         }
         if indexChanged { queryGit = search }
         if changed { snapshots = updated }
+        if !localRoots.isEmpty { saveNewRoots(localRoots) }
+    }
+
+    private func saveNewRoots(_ roots: [UUID: String]) {
+        var updated = library
+        var replacements = [Workspace.Location: Workspace.Location]()
+        for (p, product) in library.products.enumerated() where !product.archived {
+            for (w, workspace) in product.workspaces.enumerated() where workspace.root.isEmpty {
+                guard let root = roots[workspace.id] else { continue }
+                updated.products[p].workspaces[w].root = root
+                replacements[workspace.location] = updated.products[p].workspaces[w].location
+            }
+        }
+        // Only the Git boundary changed. Keep the just-read snapshot, editor
+        // drafts and the cache membership for the same directory and identity.
+        guard !replacements.isEmpty, commit(updated, preserving: Set(replacements.keys.map(\.id))) else { return }
+        for (old, new) in replacements where old != new {
+            if runningTargets.remove(old) != nil { runningTargets.insert(new) }
+            if batchTargets.remove(old) != nil { batchTargets.insert(new) }
+        }
     }
 
     @discardableResult
@@ -329,7 +409,7 @@ final class LibraryStore {
         let location = workspace.location
         directReads[location] = token
         defer { if directReads[location] == token { directReads[location] = nil } }
-        let state = await GitReader.snapshot(for: location)
+        let state = await GitReader.snapshot(for: location, scanRoot: scanBoundaries[location])
         if !Task.isCancelled && generation == libraryGeneration {
             publish([(location, state)], token: token)
         }

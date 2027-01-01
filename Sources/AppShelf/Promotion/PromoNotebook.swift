@@ -1,13 +1,14 @@
 import Foundation
 
 struct PromoNotebook: Codable, Sendable {
-    var schema = 1
+    var schema = 2
     var draft = PromoDraft()
     var address = ""
     var online = false
     var consentedSite = ""
     var releases: [PromoRecord] = []
     var observations: [PromoObservation] = []
+    var releaseOrder: [UUID]?
 
     static func site(_ address: String) -> URL? {
         guard let parts = URLComponents(string: address), parts.scheme == "https",

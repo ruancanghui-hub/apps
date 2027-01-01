@@ -90,7 +90,7 @@ final class ResumeSession {
 
     private func recoverDraft() {
         guard let space = product.active, let saved = store.resumeDrafts[space.id],
-            saved.source == space, saved.productID == product.id
+            saved.source.resumeSource == space.resumeSource, saved.productID == product.id
         else { return }
         draft = saved.notes
         origin = saved.revision

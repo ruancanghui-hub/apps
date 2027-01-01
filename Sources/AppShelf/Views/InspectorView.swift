@@ -36,13 +36,21 @@ struct InspectorView: View {
                 Button(action: edit) { Image(systemName: "square.and.pencil") }
                     .buttonStyle(.borderless).help("编辑卡片与工作区").accessibilityLabel("编辑卡片")
             }.padding(.horizontal, 17).padding(.top, 19)
-            Button {
-                openWindow(id: "social", value: product.id)
-            } label: {
-                Label("我要推广", systemImage: "megaphone.fill").frame(maxWidth: .infinity)
+            HStack(spacing: 8) {
+                Button {
+                    openWindow(id: "social", value: product.id)
+                } label: {
+                    Label("我要推广", systemImage: "megaphone.fill").frame(maxWidth: .infinity)
+                }
+                .help("制作小红书、哔哩哔哩和 X 的视频、配图与文案")
+                Button {
+                    openWindow(id: "monetization", value: product.id)
+                } label: {
+                    Label("应用变现", systemImage: "dollarsign.circle").frame(maxWidth: .infinity)
+                }
+                .help("让 Codex 接入广告、会员或内购").disabled(product.archived)
             }
             .controlSize(.large).padding(.horizontal, 16).padding(.top, 14)
-            .help("制作小红书、哔哩哔哩和 X 的视频、配图与文案")
             Picker("详情", selection: $page) {
                 ForEach(DetailPage.allCases, id: \.self) { item in Text(item.rawValue).tag(item) }
             }.labelsHidden().pickerStyle(.segmented).padding(.horizontal, 16).padding(.vertical, 15)

@@ -109,7 +109,8 @@ final class CampaignDiscoveryTests: XCTestCase {
     func testOnlySafeDescriptionAndStoreTextAreEligible() async throws {
         let root = try directory()
         for value in [
-            "A new Flutter project.", "私有测试项目", "password: secret", "My email is test@example.org",
+            "A new Flutter project.", "App template source (minimal dual-platform Flutter app).", "私有测试项目",
+            "password: secret", "My email is test@example.org",
             "https://example.org",
         ] {
             try write(Data("description: \(value)\n".utf8), "pubspec.yaml", in: root)

@@ -1,0 +1,37 @@
+[Unit]
+Description=AppShelf bilingual feedback alongside the legacy H5 API
+After=network.target
+
+[Service]
+Type=simple
+User=appshelf-feedback
+Group=appshelf-feedback
+WorkingDirectory=/opt/appshelf-feedback
+Environment=HOST=127.0.0.1 PORT=3902 NODE_ENV=production FEEDBACK_TRUST_NGINX=1
+Environment=DATA_DIR=/var/lib/appshelf-feedback
+Environment=LEGACY_FEEDBACK_FILE=/www/wwwroot/h5.aigrowpark.com-api/data/feedbacks.json
+EnvironmentFile=/etc/appshelf-feedback/service.env
+ExecStart=/opt/appshelf-feedback/node /opt/appshelf-feedback/prod-server.cjs
+Restart=on-failure
+RestartSec=4s
+UMask=0077
+NoNewPrivileges=yes
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectSystem=strict
+ProtectHome=yes
+ReadWritePaths=/var/lib/appshelf-feedback
+InaccessiblePaths=/www/wwwroot/h5.aigrowpark.com-api/data/identity
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectControlGroups=yes
+CapabilityBoundingSet=
+RestrictAddressFamilies=AF_INET AF_UNIX
+RestrictSUIDSGID=yes
+RestrictRealtime=yes
+LockPersonality=yes
+LimitNOFILE=1024
+MemoryMax=320M
+
+[Install]
+WantedBy=multi-user.target

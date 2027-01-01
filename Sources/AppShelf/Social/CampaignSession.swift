@@ -64,7 +64,7 @@ struct CampaignSession {
                 throw SocialCodex.classifyFailure(err)
             }
         }
-        try send(1, "initialize", ["clientInfo": ["name": "appshelf", "title": "AppShelf", "version": "1.4.0"]])
+        try send(1, "initialize", ["clientInfo": ["name": "appshelf", "title": "AppShelf", "version": "1.5.0"]])
         var pending = Data()
         var requested = false
         var threadID: String?

@@ -361,8 +361,11 @@ extension InteractionScan.Reader {
         add("edit", "text", 46, "edittextblock updateblocktext setfontfamily settextstyle inserttext")
         add(
             "capture", "photo", 66,
-            "takepicture takephoto capturephoto captureimage photopicker photospicker cameracontroller pickimage imagepicker"
+            "takepicture takephoto capturephoto captureimage cameracontroller"
         )
+        add("select", "photo", 65, "photopicker photospicker pickimage imagepicker pickphoto openphotopicker")
+        add("select", "apps", 67, "pickguardedapps familyactivitypicker selectapps chooseapps openappselector")
+        add("timer", "limit", 68, "begindelayedsession setapplimit setusagelimit setdurationlimit starttimedsession")
         add("crop", "photo", 64, "cropimage cropview imagecropper cropcontroller cropviewcontroller cropclipper")
         add("filter", "photo", 60, "applyfilter setimagefilter applypreset applylut applyimagefilter")
         add("share", "card", 40, "sharecard")
@@ -389,7 +392,8 @@ extension InteractionScan.Reader {
             "keyboard keys", "canvas sketch drawing brush strokes ink pen", "photo photos camera gallery album",
             "image images picture pictures", "video movie clip footage",
             "audio sound music song recorder playback player",
-            "map route location", "document pdf file folder", "game puzzle board ball score", "layout template",
+            "map mapview mapkit mapmarker mapcontroller latlng", "document pdf file folder",
+            "game puzzle board ball score", "layout template",
             "journal diary", "message chat messages", "text caption title", "list items", "progress",
         ] {
             let entries = group.split(separator: " ").map(String.init)
@@ -402,7 +406,9 @@ extension InteractionScan.Reader {
     private static func subject(_ text: String) -> String? {
         let spaced = camel.stringByReplacingMatches(
             in: text, range: NSRange(text.startIndex..., in: text), withTemplate: "$1 $2")
-        let words = spaced.lowercased().split { !$0.isLetter }
+        let normalized = spaced.replacingOccurrences(of: ".map(", with: "(")
+            .replacingOccurrences(of: ".map {", with: "{")
+        let words = normalized.lowercased().split { !$0.isLetter }
         for word in words { if let subject = subjects[String(word)] { return subject } }
         return nil
     }
@@ -536,6 +542,9 @@ extension InteractionScan.Reader {
                 }
                 let direct = cue.subject ?? Self.subject(line)
                 var subject = direct ?? topic ?? "control"
+                if cue.action == "drag" && (lower.contains("maxminutes") || lower.contains("maxduration")) {
+                    subject = "duration"
+                }
                 if cue.action == "shake" && layout && lower.contains("shuffle") { subject = "layout" }
                 if cue.action == "longPress" {
                     if paper { subject = "paper" }

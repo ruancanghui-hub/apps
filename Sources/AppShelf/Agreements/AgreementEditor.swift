@@ -1,6 +1,43 @@
 import AppKit
 import SwiftUI
 
+extension Agreement {
+    func sharedURL(for bundleID: String) -> String? {
+        guard let site = StorePages.sharedSite(for: bundleID),
+            let index = Self.standardKinds.firstIndex(of: kind),
+            let locale = StorePages.languages.firstIndex(of: language.trimmed)
+        else { return nil }
+        return site + StorePages.names[index] + (locale == 0 ? "-zh.html" : "-en.html")
+    }
+
+    // A suggested address is a target, not proof that a page exists.
+    func fillingSharedURL(for product: Product) -> Self? {
+        let repository = "https://github.com/\(StorePages.sharedKey)"
+        guard applicable, url.trimmed.isEmpty, !product.archived,
+            repoWeb.trimmed.isEmpty || repoWeb == repository,
+            let destination = sharedURL(for: product.bundleID),
+            product.agreements.allSatisfy({ row in
+                row.url.isEmpty || StorePages.isOwnPage(row, bundleID: product.bundleID)
+            })
+        else { return nil }
+        var value = self
+        value.url = destination
+        value.repoWeb = repository
+        value.confirmedAt = nil
+        value.check = nil
+        value.lastAttempt = nil
+        return value
+    }
+
+    func mismatchesSharedURL(for bundleID: String) -> Bool {
+        guard let link = PublicPage.url(url),
+            link.host?.lowercased() == StorePages.sharedOwner + ".github.io",
+            link.pathComponents.dropFirst().first?.lowercased() == StorePages.sharedRepository
+        else { return false }
+        return url != sharedURL(for: bundleID)
+    }
+}
+
 @MainActor
 struct AgreementEditor: View {
     @Environment(\.dismiss) private var dismiss
@@ -11,6 +48,7 @@ struct AgreementEditor: View {
     @State private var draft: Agreement
     @State private var error = ""
     @State private var deleting = false
+    @State private var canSuggestSharedURL = false
     let didSave: (AgreementGroup) -> Void
 
     init(store: LibraryStore, product: Product, draft: Agreement, didSave: @escaping (AgreementGroup) -> Void) {
@@ -71,8 +109,19 @@ struct AgreementEditor: View {
                     Section {
                         TextField("公开网址", text: $draft.url, prompt: Text("https://…"), axis: .vertical)
                             .lineLimit(1...4)
+                        if canSuggestSharedURL, let suggestion = draft.fillingSharedURL(for: product) {
+                            Button("填入本应用网址", systemImage: "link") { draft = suggestion }
+                                .help(suggestion.url)
+                                .accessibilityIdentifier("agreement.fillSharedURL")
+                        }
                     } footer: {
-                        Text("请填写完整的 Pages 或自定义域名网址。可以先留空，之后再核对。")
+                        if draft.mismatchesSharedURL(for: product.bundleID) {
+                            Text("该网址与当前应用、语言或协议类型不匹配。").foregroundStyle(.orange)
+                        } else if draft.url == draft.sharedURL(for: product.bundleID) {
+                            Text("仅填写网址。请在「上线协议」中生成并发布双语页面，再核对网址。")
+                        } else {
+                            Text("请填写完整的 Pages 或自定义域名网址。可以先留空，之后再核对。")
+                        }
                     }
                 }
                 Section {
@@ -134,6 +183,12 @@ struct AgreementEditor: View {
             }.padding(.horizontal, 20).padding(.vertical, 16)
         }
         .frame(width: 570, height: 630)
+        .task(id: product.id) {
+            guard original?.url.isEmpty != false, StorePages.sharedFolder(for: product.bundleID) != nil else { return }
+            let target = await StorePages.suggestedForEditor(
+                product: product, products: store.products, version: draft.version)
+            canSuggestSharedURL = target.isShared && target.unboundPrivacyURL == nil
+        }
     }
 
     private var languages: [String] {
@@ -189,6 +244,12 @@ struct AgreementEditor: View {
         item.version = item.version.trimmingCharacters(in: whitespace)
         item.url = item.url.trimmingCharacters(in: whitespace)
         item.repoWeb = item.repoWeb.trimmingCharacters(in: whitespace)
+        if item.mismatchesSharedURL(for: current.bundleID),
+            original?.url != item.url || original?.kind != item.kind || original?.language != item.language
+        {
+            error = "请使用当前应用、语言和协议类型对应的 app-private 网址。"
+            return
+        }
         if let issue = item.validationError(in: current.agreements) {
             error = issue
             return
