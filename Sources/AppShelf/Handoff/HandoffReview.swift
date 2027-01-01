@@ -93,6 +93,12 @@ struct HandoffReview: View {
                     let fresh = try? HandoffPreview(product: current, tool: preview.tool, draft: draft, git: git),
                     preview.matches(fresh)
                 else { throw HandoffError.changed }
+                if action != .copy {
+                    guard
+                        try await ToolLauncher.confirmBranch(
+                            store: store, product: current, tool: preview.tool, current: git, target: preview.target)
+                    else { return }
+                }
                 if action == .copy || action == .copyAndOpen {
                     try ToolLauncher.copy(preview.text)
                     copied = true

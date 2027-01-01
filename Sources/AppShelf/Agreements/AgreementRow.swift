@@ -209,7 +209,7 @@ struct AgreementRow: View {
             }.frame(maxWidth: .infinity, alignment: .leading).padding(.top, 5)
         } label: {
             let same = product.workspaces.contains { workspace in
-                let cached = store.snapshots[workspace.id]?.root ?? ""
+                let cached = store.workspaceGit(workspace.id)?.root ?? ""
                 let base = workspace.root.isEmpty ? workspace.path : workspace.root
                 let root = cached.isEmpty ? base : cached
                 return !root.isEmpty && (item.sourceRoot == root || item.sourceRoot.hasPrefix(root + "/"))

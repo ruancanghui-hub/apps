@@ -4,6 +4,43 @@ import XCTest
 @testable import AppShelf
 
 final class RefreshTests: XCTestCase {
+    func testHomeVolumeRenumberingPreservesExistingFoldersButRejectsReplacements() async throws {
+        let fm = FileManager.default
+        let base = fm.temporaryDirectory.resolvingSymlinksInPath().appendingPathComponent(UUID().uuidString)
+        try fm.createDirectory(at: base, withIntermediateDirectories: false)
+        defer { try? fm.removeItem(at: base) }
+        let home = base.resolvingSymlinksInPath().path
+        var workspaces = try ["first", "second", "replaced"].map { name in
+            let path = home + "/" + name
+            try fm.createDirectory(atPath: path, withIntermediateDirectories: false)
+            let inode = try XCTUnwrap(PathTools.identity(path).split(separator: ":").last)
+            return Workspace(path: path, root: path, identity: "123:\(inode)")
+        }
+        _ = try await GitCommand.output(at: workspaces[0].path, ["init", "-b", "feature/notes"])
+        try fm.moveItem(atPath: workspaces[2].path, toPath: home + "/original")
+        try fm.createDirectory(atPath: workspaces[2].path, withIntermediateDirectories: false)
+        let link = home + "/link"
+        try fm.createSymbolicLink(atPath: link, withDestinationPath: workspaces[0].path)
+        workspaces.append(Workspace(path: link, identity: workspaces[0].identity))
+
+        var catalog = Catalog(products: [Product(name: "测试", workspaces: workspaces)])
+        catalog.reconcileHomeVolume(home: home)
+        let spaces = catalog.products[0].workspaces
+        XCTAssertEqual(spaces[0].identity, PathTools.identity(spaces[0].path))
+        XCTAssertEqual(spaces[1].identity, PathTools.identity(spaces[1].path))
+        XCTAssertEqual(spaces[2], workspaces[2])
+        XCTAssertEqual(spaces[3], workspaces[3])
+        let git = await GitReader.snapshot(for: spaces[0].location)
+        XCTAssertEqual(git.branch, "feature/notes")
+        XCTAssertNoThrow(try HandoffTarget(catalog.products[0]))
+        let replaced = await GitReader.snapshot(for: spaces[2].location)
+        XCTAssertTrue(replaced.directoryUnavailable)
+
+        var single = Catalog(products: [Product(name: "单一目录", workspaces: [workspaces[0]])])
+        single.reconcileHomeVolume(home: home)
+        XCTAssertEqual(single.products[0].active, workspaces[0])
+    }
+
     func testIdentityKeepsStoredFormatAndFollowsDirectoryLinks() throws {
         let fm = FileManager.default
         let folder = fm.temporaryDirectory.appendingPathComponent(UUID().uuidString)
@@ -50,18 +87,30 @@ final class RefreshTests: XCTestCase {
     }
 
     @MainActor private final class SnapshotCounter {
+        enum Target: Sendable {
+            case all
+            case card(UUID)
+            case workspace(UUID)
+            case search
+        }
+
         var publications = 0
 
-        func observe(_ store: LibraryStore) {
+        func observe(_ store: LibraryStore, _ target: Target = .all) {
             withObservationTracking {
-                _ = store.snapshots
+                switch target {
+                case .all: _ = store.snapshots
+                case .card(let id): _ = store.cardGit(id)
+                case .workspace(let id): _ = store.workspaceGit(id)
+                case .search: _ = store.queryGit
+                }
             } onChange: { [weak self, weak store] in
                 // LibraryStore writes on the main actor. Re-arm synchronously
                 // so multiple writes in a single run-loop turn are counted.
                 MainActor.assumeIsolated {
                     guard let self, let store else { return }
                     self.publications += 1
-                    self.observe(store)
+                    self.observe(store, target)
                 }
             }
         }
@@ -90,13 +139,111 @@ final class RefreshTests: XCTestCase {
         let previous = store.snapshots
         XCTAssertEqual(previous.count, 1)
         let completed = Date.now
-        store.refreshIfNeeded(now: completed.addingTimeInterval(25))
+        store.refreshIfNeeded(now: completed.addingTimeInterval(119))
         XCTAssertFalse(store.refreshing)
         XCTAssertEqual(store.snapshots, previous)
-        store.refreshIfNeeded(now: completed.addingTimeInterval(31))
+        store.refreshIfNeeded(now: completed.addingTimeInterval(121))
         XCTAssertTrue(store.refreshing)
         try await finish(store)
         XCTAssertNotEqual(store.snapshots, previous)
+    }
+
+    @MainActor func testReactivationRefreshesOnlyThePriorityWorkspaceInsideFullCacheWindow() async throws {
+        let store = try fixture(count: 3)
+        defer { store.stopRefresh() }
+        let focus = try XCTUnwrap(store.products.last?.active)
+        store.refreshIfNeeded(priority: focus.id)
+        try await finish(store)
+        let original = store.snapshots
+        let completed = Date.now
+        let counter = SnapshotCounter()
+        counter.observe(store)
+        store.refreshIfNeeded(priority: focus.id, now: completed.addingTimeInterval(25))
+        XCTAssertFalse(store.refreshing)
+        XCTAssertEqual(store.snapshots, original)
+        for _ in 0..<5 {
+            store.refreshIfNeeded(priority: focus.id, now: completed.addingTimeInterval(31))
+        }
+        try await finish(store)
+        XCTAssertEqual(counter.publications, 1)
+        XCTAssertNotEqual(store.snapshots[focus.id], original[focus.id])
+        for id in original.keys where id != focus.id {
+            XCTAssertEqual(store.snapshots[id], original[id])
+        }
+    }
+
+    @MainActor func testRecheckingOneWorkspaceDoesNotRedrawOtherCardsOrTheSearchIndex() async throws {
+        let store = try fixture(count: 2)
+        let first = try XCTUnwrap(store.products.first?.active)
+        let second = try XCTUnwrap(store.products.last?.active)
+        let card = SnapshotCounter()
+        let detail = SnapshotCounter()
+        let search = SnapshotCounter()
+        card.observe(store, .card(first.id))
+        detail.observe(store, .workspace(first.id))
+        search.observe(store, .search)
+
+        await store.refresh(second)
+        XCTAssertEqual(card.publications, 0)
+        XCTAssertEqual(detail.publications, 0)
+        await store.refresh(first)
+        XCTAssertEqual(card.publications, 1)
+        XCTAssertEqual(detail.publications, 1)
+        let latest = await store.refresh(first)
+        XCTAssertEqual(card.publications, 1)
+        XCTAssertEqual(detail.publications, 2)
+        XCTAssertEqual(store.cardGit(first.id), latest)
+        XCTAssertEqual(store.workspaceGit(first.id), latest)
+
+        try FileManager.default.removeItem(atPath: first.path)
+        await store.refresh(first)
+        XCTAssertEqual(card.publications, 2)
+        XCTAssertEqual(store.cardGit(first.id)?.directoryUnavailable, true)
+        XCTAssertEqual(search.publications, 0, "Non-Git directories have no searchable Git fields")
+    }
+
+    func testSearchAndCardOnlyCompareDisplayedFields() {
+        let original = GitSnapshot(root: "/repo", branch: "main", changes: 1, fingerprint: "original")
+        var next = original
+        next.checkedAt = original.checkedAt.addingTimeInterval(10)
+        next.fingerprint = "another file with the same change count"
+        XCTAssertEqual(next.cardStatus, original.cardStatus)
+        XCTAssertTrue(next.matchesQueryFields(of: original))
+        next.changes = 2
+        XCTAssertNotEqual(next.cardStatus, original.cardStatus)
+        XCTAssertTrue(next.matchesQueryFields(of: original))
+        next.changes = 0
+        XCTAssertFalse(next.matchesQueryFields(of: original))
+        next = original
+        next.remotes["origin"] = "https://example.org/team/project"
+        XCTAssertFalse(next.matchesQueryFields(of: original))
+        XCTAssertEqual(next.cardStatus, original.cardStatus)
+    }
+
+    @MainActor func testMetadataReplacementPreservesWorkspaceSubscriptionsAndSnapshots() async throws {
+        let store = try fixture()
+        defer { store.stopRefresh() }
+        let product = try XCTUnwrap(store.products.first)
+        let w = try XCTUnwrap(product.active)
+        XCTAssertEqual(store.index.select(LibraryQuery(text: product.name), [:]).first?.id, product.id)
+        store.refreshAll()
+        try await finish(store)
+        let before = try XCTUnwrap(store.cardGit(w.id))
+        let card = SnapshotCounter()
+        card.observe(store, .card(w.id))
+        var renamed = product
+        renamed.name = "Renamed"
+        XCTAssertTrue(store.replaceLibrary(products: [renamed], roots: store.roots, ignored: ["ignored"]))
+        XCTAssertEqual(store.index.select(LibraryQuery(text: "Renamed"), [:]).first?.id, product.id)
+        XCTAssertFalse(store.refreshing)
+        XCTAssertEqual(store.cardGit(w.id), before)
+        XCTAssertEqual(card.publications, 0)
+        XCTAssertTrue(store.remove(product.id))
+        XCTAssertEqual(store.index.count(.all, [:]), 0)
+        XCTAssertNil(store.workspaceGit(w.id))
+        XCTAssertNil(store.cardGit(w.id))
+        XCTAssertNil(store.snapshots[w.id])
+        XCTAssertEqual(card.publications, 1)
     }
 
     @MainActor func testManualRefreshDetectsReplacedDirectoryInsideCacheWindow() async throws {

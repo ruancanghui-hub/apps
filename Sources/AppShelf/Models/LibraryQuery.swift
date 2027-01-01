@@ -27,7 +27,7 @@ enum LibraryScope: String, CaseIterable, Identifiable {
 
     var needsSnapshots: Bool { self == .modified || self == .shared || self == .independent }
 
-    func includes(_ app: Product, _ git: [UUID: GitSnapshot]) -> Bool {
+    func includes(_ app: Product, _ git: [UUID: GitSnapshot], issues: Int? = nil) -> Bool {
         if self == .archive { return app.archived }
         guard !app.archived else { return false }
         switch self {
@@ -36,7 +36,7 @@ enum LibraryScope: String, CaseIterable, Identifiable {
         case .favorite: return app.favorite
         case .modified: return app.workspaces.contains { (git[$0.id]?.changes ?? 0) > 0 }
         case .multiple: return app.workspaces.count > 1
-        case .pending: return app.agreementIssues > 0
+        case .pending: return (issues ?? app.agreementIssues) > 0
         case .independent, .shared:
             return app.agreements.contains { a in
                 guard !a.sourceRoot.isEmpty else { return false }
@@ -82,21 +82,29 @@ struct LibraryQuery {
 
     var needsSnapshots: Bool { scope.needsSnapshots || !term.isEmpty }
 
-    private func fields(_ w: Workspace, _ snapshot: GitSnapshot?) -> [String] {
-        var values = [w.path, w.root, w.label, w.remoteWeb, w.remoteName]
-        if let s = snapshot {
-            values += [s.branch, s.root] + Array(s.remotes.values) + Array(s.remotes.keys)
-        }
-        return values
+    fileprivate static func fields(_ w: Workspace) -> [String] {
+        [w.path, w.root, w.label, w.remoteWeb, w.remoteName, w.nextStep]
+    }
+
+    fileprivate static func fields(_ state: GitSnapshot) -> [String] {
+        [state.branch, state.root] + Array(state.remotes.values) + Array(state.remotes.keys)
     }
     func matchingWorkspace(_ app: Product, _ git: [UUID: GitSnapshot]) -> Workspace? {
         let q = term
         guard !q.isEmpty else { return nil }
         let matches = app.workspaces.filter { w in
-            fields(w, git[w.id]).contains { $0.lowercased().contains(q) }
+            Self.fields(w).contains { $0.lowercased().contains(q) }
+                || git[w.id].map { Self.fields($0).contains { $0.lowercased().contains(q) } } == true
         }
         guard matches.count == 1, matches.first?.id != app.active?.id else { return nil }
         return matches.first
+    }
+
+    func alternatives(_ app: Product, _ git: [UUID: GitSnapshot]) -> [Workspace] {
+        if let match = matchingWorkspace(app, git) { return [match] }
+        guard scope == .modified, let current = app.active, (git[current.id]?.changes ?? 0) == 0
+        else { return [] }
+        return app.workspaces.filter { (git[$0.id]?.changes ?? 0) > 0 }
     }
     func matchingPage(_ app: Product) -> UUID? {
         let q = term
@@ -105,31 +113,104 @@ struct LibraryQuery {
         return matches.count == 1 ? matches.first?.id : nil
     }
 
+    fileprivate static func searchFields(_ app: Product) -> [String] {
+        var values = [app.name, app.aliases, app.bundleID, app.platform]
+        for w in app.workspaces { values += fields(w) }
+        for page in app.agreements { values += [page.url, page.repoWeb, page.sourceRoot, page.sourceFile] }
+        return values.filter { !$0.isEmpty }.map { $0.lowercased() }
+    }
+
+    fileprivate var sortOrder: ShelfOrder { scope == .recent ? .recent : order }
+
     func select(_ products: [Product], _ git: [UUID: GitSnapshot]) -> [Product] {
-        let q = term
-        let ranked: [(Product, Int)] = products.compactMap { app in
-            guard scope.includes(app, git), platform.isEmpty || app.platforms.contains(platform) else { return nil }
-            guard !q.isEmpty else { return (app, 0) }
-            var values = [app.name, app.aliases, app.bundleID, app.platform]
-            for workspace in app.workspaces { values += fields(workspace, git[workspace.id]) }
-            for page in app.agreements { values += [page.url, page.repoWeb, page.sourceRoot, page.sourceFile] }
-            var rank = 3
-            for value in values where !value.isEmpty {
-                let field = value.lowercased()
-                if field == q { return (app, 0) }
-                if field.hasPrefix(q) { rank = 1 } else if rank > 2 && field.contains(q) { rank = 2 }
-            }
-            return rank < 3 ? (app, rank) : nil
-        }
-        return ranked.sorted { l, r in
-            if l.1 != r.1 { return l.1 < r.1 }
-            let a = l.0
-            let b = r.0
-            if order == .pinned && scope != .recent && a.favorite != b.favorite { return a.favorite }
-            if (order != .name || scope == .recent) && a.lastOpened != b.lastOpened {
+        // One-off lookups do not need to build all the sidebar and card metadata.
+        let sorted = products.sorted { a, b in
+            if sortOrder == .pinned, a.favorite != b.favorite { return a.favorite }
+            if sortOrder != .name, a.lastOpened != b.lastOpened {
                 return (a.lastOpened ?? .distantPast) > (b.lastOpened ?? .distantPast)
             }
             return a.name.localizedStandardCompare(b.name) == .orderedAscending
-        }.map(\.0)
+        }
+        return filter(sorted, git, index: nil)
+    }
+
+    fileprivate func filter(_ sorted: [Product], _ git: [UUID: GitSnapshot], index: LibraryIndex?) -> [Product] {
+        let term = self.term
+        let matches = sorted.filter {
+            scope.includes($0, git, issues: index?.issues[$0.id])
+                && (platform.isEmpty || (index?.platformNames[$0.id] ?? $0.platforms).contains(platform))
+        }
+        guard !term.isEmpty else { return matches }
+        var exact: [Product] = []
+        var prefix: [Product] = []
+        var partial: [Product] = []
+        for app in matches {
+            var values = index?.fields[app.id] ?? Self.searchFields(app)
+            for workspace in app.workspaces {
+                if let state = git[workspace.id] { values += Self.fields(state).map { $0.lowercased() } }
+            }
+            if values.contains(term) {
+                exact.append(app)
+            } else if values.contains(where: { $0.hasPrefix(term) }) {
+                prefix.append(app)
+            } else if values.contains(where: { $0.contains(term) }) {
+                partial.append(app)
+            }
+        }
+        return exact + prefix + partial
+    }
+}
+
+/// Rebuilt only on a catalog edit. Selection, hover and background Git updates
+/// reuse the same sorted orders, agreement counts and normalized search fields.
+struct LibraryIndex {
+    let issues: [UUID: Int]
+    let subtitles: [UUID: String]
+    let platforms: [String]
+    let iconPaths: [String]
+    fileprivate let fields: [UUID: [String]]
+    fileprivate let platformNames: [UUID: [String]]
+    private let counts: [LibraryScope: Int]
+    private let byName: [Product]
+    private let byRecent: [Product]
+    private let byPinned: [Product]
+
+    init(_ products: [Product]) {
+        var issues: [UUID: Int] = [:]
+        var subtitles: [UUID: String] = [:]
+        var fields: [UUID: [String]] = [:]
+        var platformNames: [UUID: [String]] = [:]
+        var counts: [LibraryScope: Int] = [:]
+        let fixed = LibraryScope.allCases.filter { !$0.needsSnapshots }
+        for app in products {
+            let count = app.agreementIssues
+            issues[app.id] = count
+            subtitles[app.id] = app.workspaces.count > 1 ? "\(app.workspaces.count) 个工作区" : app.shortPlatform
+            platformNames[app.id] = app.platforms
+            for scope in fixed where scope.includes(app, [:], issues: count) { counts[scope, default: 0] += 1 }
+            fields[app.id] = LibraryQuery.searchFields(app)
+        }
+        self.issues = issues
+        self.subtitles = subtitles
+        self.counts = counts
+        self.fields = fields
+        self.platformNames = platformNames
+        platforms = Set(platformNames.values.joined()).sorted()
+        // Stable sorts keep localized name order for equal dates.
+        byName = products.sorted { $0.name.localizedStandardCompare($1.name) == .orderedAscending }
+        byRecent = byName.sorted { ($0.lastOpened ?? .distantPast) > ($1.lastOpened ?? .distantPast) }
+        byPinned = byRecent.filter(\.favorite) + byRecent.filter { !$0.favorite }
+        iconPaths = byPinned.filter { !$0.archived }.map(\.iconPath) + byPinned.filter(\.archived).map(\.iconPath)
+    }
+
+    func count(_ scope: LibraryScope, _ git: [UUID: GitSnapshot]) -> Int {
+        if !scope.needsSnapshots { return counts[scope, default: 0] }
+        return byName.lazy.filter { scope.includes($0, git) }.count
+    }
+
+    func select(_ query: LibraryQuery, _ git: [UUID: GitSnapshot]) -> [Product] {
+        let order = query.sortOrder
+        let apps = order == .pinned ? byPinned : order == .recent ? byRecent : byName
+        return query.filter(apps, git, index: self)
     }
 }

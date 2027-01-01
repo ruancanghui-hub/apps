@@ -3,7 +3,7 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 mode="${1:-run}"
 name="AppShelf"
-bundle="$PWD/dist/应用架.app"
+bundle="${APPSHELF_BUNDLE:-$PWD/dist/应用架.app}"
 binary="$bundle/Contents/MacOS/$name"
 identifier="local.appshelf.desktop"
 if [[ "$mode" != "--package" ]]; then
@@ -18,6 +18,10 @@ if [[ ! -f .build/AppIcon.icns || script/Icon.swift -nt .build/AppIcon.icns ]]; 
     iconutil -c icns .build/AppIcon.iconset -o .build/AppIcon.icns
 fi
 cp .build/AppIcon.icns "$bundle/Contents/Resources/AppIcon.icns"
+mkdir -p "$bundle/Contents/Resources/PromoSite"
+cp Sources/AppShelf/PromoSite/{index.html,style.css,app.js} "$bundle/Contents/Resources/PromoSite/"
+mkdir -p "$bundle/Contents/Resources/CampaignResources"
+cp Sources/AppShelf/CampaignResources/* "$bundle/Contents/Resources/CampaignResources/"
 cp -f "$source_binary" "$binary"
 chmod +x "$binary"
 cat > "$bundle/Contents/Info.plist" <<PLIST
@@ -29,8 +33,8 @@ cat > "$bundle/Contents/Info.plist" <<PLIST
 <key>CFBundleName</key><string>应用架</string>
 <key>CFBundleDisplayName</key><string>应用架</string>
 <key>CFBundleIconFile</key><string>AppIcon</string>
-<key>CFBundleShortVersionString</key><string>1.0.1</string>
-<key>CFBundleVersion</key><string>2</string>
+<key>CFBundleShortVersionString</key><string>1.4.0</string>
+<key>CFBundleVersion</key><string>7</string>
 <key>CFBundlePackageType</key><string>APPL</string>
 <key>CFBundleDevelopmentRegion</key><string>zh_CN</string>
 <key>CFBundleLocalizations</key><array><string>zh_CN</string></array>

@@ -5,11 +5,16 @@ struct InspectorView: View {
     let product: Product
     let edits: DraftScratchpad
     @Binding var page: DetailPage
-    let match: Workspace?
+    let alternatives: [Workspace]
     let pageMatch: UUID?
     let edit: () -> Void
     let clear: () -> Void
+    let resume: () -> Void
+    let quickCommit: (GitSnapshot) -> Void
     @Environment(\.accessibilityReduceMotion) private var reduce
+
+    @Environment(PromoStudio.self) private var promotion
+    @Environment(\.openWindow) private var openWindow
 
     var body: some View {
         VStack(spacing: 0) {
@@ -21,26 +26,48 @@ struct InspectorView: View {
                         .font(.caption).lineLimit(2).foregroundStyle(.secondary).textSelection(.enabled)
                 }
                 Spacer()
+                Button {
+                    promotion.present(.resources, product: product)
+                    openWindow(id: "promotion")
+                } label: {
+                    Image(systemName: "arrow.triangle.swap")
+                }
+                .buttonStyle(.borderless).help("加入互推或查看入口").accessibilityLabel("加入互推或查看入口")
                 Button(action: edit) { Image(systemName: "square.and.pencil") }
                     .buttonStyle(.borderless).help("编辑卡片与工作区").accessibilityLabel("编辑卡片")
             }.padding(.horizontal, 17).padding(.top, 19)
+            Button {
+                openWindow(id: "social", value: product.id)
+            } label: {
+                Label("我要推广", systemImage: "megaphone.fill").frame(maxWidth: .infinity)
+            }
+            .controlSize(.large).padding(.horizontal, 16).padding(.top, 14)
+            .help("制作小红书、哔哩哔哩和 X 的视频、配图与文案")
             Picker("详情", selection: $page) {
                 ForEach(DetailPage.allCases, id: \.self) { item in Text(item.rawValue).tag(item) }
             }.labelsHidden().pickerStyle(.segmented).padding(.horizontal, 16).padding(.vertical, 15)
             Divider()
             Group {
-                if let match, page != .agreements {
+                if !alternatives.isEmpty, page != .agreements {
                     VStack(alignment: .leading, spacing: 13) {
-                        Label("匹配到另一个工作区", systemImage: "arrow.triangle.branch").font(.headline)
-                        Text(match.path).font(.callout).textSelection(.enabled)
-                        Button("切换到匹配的工作区") { switchTo(match) }.buttonStyle(.borderedProminent)
-                        Button("清除搜索，保留当前工作区", action: clear).buttonStyle(.link)
+                        Label("筛选匹配了其他工作区", systemImage: "arrow.triangle.branch").font(.headline)
+                        ForEach(alternatives) { space in
+                            if let git = store.workspaceGit(space.id), git.error == nil {
+                                GitBranchLabel(git: git)
+                            }
+                            Text(space.path).font(.callout).textSelection(.enabled)
+                            Button("切换到 " + space.title) { switchTo(space) }.buttonStyle(.borderedProminent)
+                        }
+                        Button("清除筛选，保留当前工作区", action: clear).buttonStyle(.link)
                         Spacer()
                     }.padding(18)
                 } else {
                     switch page {
                     case .workspace:
-                        WorkspaceView(store: store, product: product, edit: edit, select: switchTo) {
+                        WorkspaceView(
+                            store: store, product: product, edit: edit, select: switchTo, resume: resume,
+                            quickCommit: quickCommit
+                        ) {
                             page = .handoff
                         }
                     case .handoff:
@@ -60,7 +87,6 @@ struct InspectorView: View {
     private func switchTo(_ space: Workspace) {
         if store.update(product.id, { $0.selectedWorkspaceID = space.id }) {
             store.toast("当前工作区 · \(space.title)")
-            Task { await store.refresh(space) }
         }
     }
 }
@@ -70,6 +96,8 @@ private struct WorkspaceView: View {
     let product: Product
     let edit: () -> Void
     let select: (Workspace) -> Void
+    let resume: () -> Void
+    let quickCommit: (GitSnapshot) -> Void
     let handoff: () -> Void
     @Environment(\.accessibilityReduceMotion) private var reduce
     @Namespace private var indicator
@@ -78,17 +106,23 @@ private struct WorkspaceView: View {
         if let w = product.active {
             ScrollView {
                 VStack(alignment: .leading, spacing: 14) {
+                    resumeSection(w)
+                    Divider()
                     HStack {
                         Text("开发工作区").font(.headline)
                         Spacer()
                         Button("管理", action: edit).buttonStyle(.link)
                     }
-                    ForEach(product.workspaces) { space in
-                        spaceButton(space, active: space.id == w.id)
+                    if product.workspaces.count > 1 {
+                        ForEach(product.workspaces) { space in
+                            spaceButton(space, active: space.id == w.id)
+                        }
+                    } else if !w.label.isEmpty {
+                        Text(w.title).fontWeight(.medium).textSelection(.enabled)
                     }
                     VStack(alignment: .leading, spacing: 14) {
                         pathSection("工程目录", w.path)
-                        if w.path.isEmpty || store.snapshots[w.id]?.directoryUnavailable == true {
+                        if w.path.isEmpty || store.workspaceGit(w.id)?.directoryUnavailable == true {
                             Button("目录不可用，重新定位…", action: edit).foregroundStyle(.orange)
                         } else {
                             HStack {
@@ -105,20 +139,21 @@ private struct WorkspaceView: View {
                             }.controlSize(.large)
                         }
                         Divider()
-                        gitSection(w, store.snapshots[w.id])
+                        gitSection(w, store.workspaceGit(w.id))
                         Divider()
                         HStack {
-                            Text("继续开发").font(.headline)
+                            Text("开发工具").font(.headline)
                             Spacer()
                             Button("编辑进度", action: handoff).buttonStyle(.link)
                         }
                         if let date = w.savedAt {
-                            if let git = store.snapshots[w.id], HandoffDraft.isOutdated(w, snapshot: git) {
-                                Label("分支或提交已变化，进度待复核", systemImage: "exclamationmark.triangle")
+                            if let git = store.workspaceGit(w.id), git.branch == w.savedBranch,
+                                HandoffDraft.isOutdated(w, snapshot: git)
+                            {
+                                Label("提交已变化，进度待复核", systemImage: "exclamationmark.triangle")
                                     .foregroundStyle(.orange).font(.caption)
                             }
                             if !w.progress.isEmpty { note("上次进度", w.progress) }
-                            if !w.nextStep.isEmpty { note("下一步", w.nextStep) }
                             Text(date.formatted(date: .abbreviated, time: .shortened)).foregroundStyle(.secondary).font(
                                 .caption)
                         } else {
@@ -135,17 +170,10 @@ private struct WorkspaceView: View {
                                 .help("直接使用 \(tool.rawValue) 打开目录")
                             }
                         }.controlSize(.large)
-                        Button(action: handoff) {
-                            Label("带任务交接", systemImage: "arrow.right.circle").frame(maxWidth: .infinity)
-                        }
-                        .buttonStyle(.borderedProminent).controlSize(.large)
                     }.id(w.id)
                         .transition(reduce ? .identity : .opacity.combined(with: .offset(y: 6)))
                 }.padding(17)
                     .animation(reduce ? nil : .snappy(duration: 0.25), value: w.id)
-            }
-            .task(id: w.location) {
-                await store.refreshSelectionIfNeeded(w)
             }
         } else {
             ContentUnavailableView {
@@ -158,8 +186,50 @@ private struct WorkspaceView: View {
         }
     }
 
+    private func resumeSection(_ space: Workspace) -> some View {
+        let git = store.workspaceGit(space.id)
+        return VStack(alignment: .leading, spacing: 9) {
+            if let git, git.error == nil {
+                HStack(alignment: .firstTextBaseline) {
+                    GitBranchLabel(git: git)
+                    Spacer(minLength: 4)
+                    if git.conflicts > 0 {
+                        Text("\(git.conflicts) 项冲突").foregroundStyle(.red).fixedSize()
+                    } else {
+                        Text(git.changes == 0 ? "工作区干净" : "\(git.changes) 项改动")
+                            .foregroundStyle(git.changes == 0 ? Color.secondary : .orange).fixedSize()
+                    }
+                }
+                if let warning = git.branchWarning(for: space, previous: store.branchReference(space.id)) {
+                    Label(warning, systemImage: "exclamationmark.triangle").font(.callout).foregroundStyle(.orange)
+                }
+            } else if let error = git?.error, error != "未关联 Git" {
+                Label(error, systemImage: "exclamationmark.triangle").foregroundStyle(.orange)
+            }
+            if let task = space.nextStep.trimmed.nonEmpty {
+                note("下一步", task)
+            } else if let subject = git?.commitSubject.nonEmpty {
+                note("最近提交", subject)
+            } else if let path = git?.changedPaths.first {
+                note("当前改动", path)
+            }
+            HStack {
+                Button(action: resume) {
+                    HStack {
+                        Label("继续开发", systemImage: "play.fill")
+                        Spacer(minLength: 4)
+                        Text("⌘↩").font(.callout)
+                    }
+                }.buttonStyle(.borderedProminent)
+                if let git, git.canQuickCommit, !product.archived {
+                    Button("快速提交…") { quickCommit(git) }.help("预览要提交到 \(git.branch) 的文件")
+                }
+            }.controlSize(.large)
+        }
+    }
+
     private func spaceButton(_ w: Workspace, active: Bool) -> some View {
-        let git = store.snapshots[w.id]
+        let git = store.workspaceGit(w.id)
         return Button {
             select(w)
         } label: {
@@ -167,7 +237,8 @@ private struct WorkspaceView: View {
                 Image(systemName: "arrow.triangle.branch")
                 VStack(alignment: .leading, spacing: 2) {
                     Text(w.title).fontWeight(.medium).lineLimit(1).truncationMode(.middle)
-                    Text(git?.branch.nonEmpty ?? git?.error ?? "正在读取…").lineLimit(2).font(.caption)
+                    Text(git?.error ?? git?.branch.nonEmpty ?? "正在读取…")
+                        .lineLimit(2).truncationMode(.middle).font(.system(.callout, design: .monospaced))
                 }
                 Spacer()
                 if let git, git.error == nil {
@@ -184,7 +255,8 @@ private struct WorkspaceView: View {
                         RoundedRectangle(cornerRadius: 10).fill(.quaternary.opacity(0.45))
                     }
                 }
-        }.buttonStyle(.plain).help(w.path).accessibilityAddTraits(active ? .isSelected : [])
+        }.buttonStyle(.plain).help([git?.branch.nonEmpty, w.path].compactMap { $0 }.joined(separator: "\n"))
+            .accessibilityAddTraits(active ? .isSelected : [])
     }
 
     private func note(_ title: String, _ text: String) -> some View {
@@ -221,15 +293,19 @@ private struct WorkspaceView: View {
             }
         }
         if let snap = git, snap.error == nil {
+            GitBranchLabel(git: snap)
             if snap.root != w.path { pathSection("工作树根目录", snap.root) }
             VStack(alignment: .leading, spacing: 7) {
                 Text("已暂存 \(snap.staged)  ·  未暂存 \(snap.unstaged)  ·  未跟踪 \(snap.untracked)").monospacedDigit()
                 if snap.conflicts > 0 { Text("\(snap.conflicts) 项冲突待解决").foregroundStyle(.red) }
                 if let date = snap.lastCommit {
                     Text("最近提交 \(snap.head.prefix(7))  ·  \(date.formatted(date:.abbreviated,time:.shortened))")
-                } else {
+                } else if snap.head.isEmpty {
                     Text("暂无提交")
+                } else {
+                    Text("最近提交 \(snap.head.prefix(7))")
                 }
+                if !snap.upstream.isEmpty { Text("上游分支　" + snap.upstream).textSelection(.enabled) }
                 if let a = snap.ahead, let b = snap.behind {
                     Text("本地跟踪记录  ↑ \(a) 领先   ↓ \(b) 落后")
                 } else {

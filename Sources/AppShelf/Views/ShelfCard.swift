@@ -7,28 +7,25 @@ enum DetailPage: String, CaseIterable {
 }
 
 struct ShelfCard: View {
+    let store: LibraryStore
     let product: Product
-    let git: GitSnapshot?
+    let subtitle: String
+    let issues: Int
     let selected: Bool
     let select: (DetailPage) -> Void
     let favorite: () -> Void
     let locate: () -> Void
+    let resume: () -> Void
+    let quickCommit: (GitSnapshot) -> Void
+    @Environment(\.openWindow) private var openWindow
+    @Environment(PromoStudio.self) private var studio
     @Environment(\.accessibilityReduceMotion) private var reduce
     @State private var hover = false
     @State private var starPulse = 0
     @State private var starBurst = 0
 
-    private var change: (String, Color) {
-        if product.active == nil { return ("未关联目录", .secondary) }
-        guard let git else { return ("读取中", .secondary) }
-        if let error = git.error { return (error == "未关联 Git" ? "无仓库" : "需检查", .secondary) }
-        if git.conflicts > 0 { return ("\(git.conflicts) 项冲突", .red) }
-        return git.changes > 0 ? ("\(git.changes) 项改动", .orange) : ("无改动", .secondary)
-    }
-
     var body: some View {
         let shape = RoundedRectangle(cornerRadius: 16, style: .continuous)
-        let issues = product.agreementIssues
         VStack(alignment: .leading, spacing: 0) {
             HStack(alignment: .top, spacing: 10) {
                 Button {
@@ -38,15 +35,19 @@ struct ShelfCard: View {
                         ShelfIcon(product: product)
                         VStack(alignment: .leading, spacing: 4) {
                             Text(product.name).font(.system(size: 16, weight: .semibold)).lineLimit(1)
-                            Text(
-                                product.workspaces.count > 1
-                                    ? "\(product.workspaces.count) 个工作区" : product.shortPlatform
-                            )
-                            .foregroundStyle(.secondary).font(.system(size: 12)).lineLimit(1)
+                            Text(subtitle)
+                                .foregroundStyle(.secondary).font(.system(size: 12)).lineLimit(1)
                         }.frame(maxWidth: .infinity, alignment: .leading)
                     }.contentShape(Rectangle())
                 }.buttonStyle(.plain).help(product.name)
                     .accessibilityLabel("查看 \(product.name) 工作区")
+                Button {
+                    openWindow(id: "social", value: product.id)
+                } label: {
+                    Image(systemName: "megaphone")
+                        .foregroundStyle(selected || hover ? Color.accentColor : .secondary)
+                        .frame(width: 21, height: 23).contentShape(Rectangle())
+                }.buttonStyle(.plain).help("我要推广").accessibilityLabel("我要推广 " + product.name)
                 Button {
                     if !reduce {
                         starPulse += 1
@@ -63,15 +64,28 @@ struct ShelfCard: View {
                     .accessibilityLabel((product.favorite ? "取消收藏 " : "收藏 ") + product.name)
             }
             VStack(spacing: 9) {
-                HStack(spacing: 7) {
-                    Image(systemName: "arrow.triangle.branch").frame(width: 16).foregroundStyle(.secondary)
-                        .accessibilityHidden(true)
-                    Text(git?.branch.nonEmpty ?? (product.active == nil ? "工程" : "Git"))
-                        .lineLimit(1).truncationMode(.middle).fontDesign(.monospaced)
-                        .contentTransition(.opacity)
-                    Spacer(minLength: 4)
-                    Text(change.0).foregroundStyle(change.1).lineLimit(1)
-                }.help(git?.error ?? git?.branch ?? "等待刷新")
+                HStack(spacing: 6) {
+                    let item = studio.main.book.draft.resources.first { $0.id == product.id }
+                    Button {
+                        studio.growthSelection = product.id
+                        openWindow(id: "growth")
+                    } label: {
+                        Label("上架", systemImage: "storefront")
+                    }.buttonStyle(.plain).help("上架、推广、反馈与改进").disabled(product.archived)
+                    Spacer(minLength: 0)
+                    ForEach(PromoChannel.allCases, id: \.self) { channel in
+                        let listing = item?[channel]
+                        let stage = listing?.status
+                        let title = (channel == .ios ? "iOS " : "Play ") + (stage?.rawValue ?? "未登记")
+                        if let listing, listing.destination(channel) != nil, let url = URL(string: listing.storeURL) {
+                            Link(title, destination: url).help(listing.storeURL)
+                        } else {
+                            Text(title).foregroundStyle(stage == .live ? Color.orange : .secondary)
+                        }
+                    }
+                }.font(.caption).lineLimit(1).minimumScaleFactor(0.85)
+                CardGitLine(
+                    store: store, workspaceID: product.active?.id, quickCommit: product.archived ? nil : quickCommit)
                 HStack(spacing: 7) {
                     Image(systemName: "link").frame(width: 16).foregroundStyle(.secondary)
                         .accessibilityHidden(true)
@@ -95,22 +109,21 @@ struct ShelfCard: View {
                     Label("协议", systemImage: "doc.text")
                 }
                 Spacer(minLength: 2)
-                Button {
-                    select(.handoff)
-                } label: {
+                Button(action: resume) {
                     HStack(spacing: 5) {
-                        Text("交接")
+                        Text("开发")
                         Image(systemName: "arrow.right")
                     }
-                }.buttonStyle(ShelfButtonStyle(prominent: true))
+                }.buttonStyle(ShelfButtonStyle(prominent: true)).help("继续开发  ⌘↩")
+                    .accessibilityLabel("继续开发 " + product.name)
             }.buttonStyle(ShelfButtonStyle()).padding(.horizontal, -5).padding(.top, 10)
         }
         .padding(.horizontal, 16).padding(.top, 16).padding(.bottom, 12)
         .background {
             shape.fill(Color.shelfCard)
                 .shadow(
-                    color: selected ? Color.shelfBlue.opacity(0.13) : Color.black.opacity(hover ? 0.095 : 0.045),
-                    radius: hover || selected ? 9 : 3, y: hover ? 4 : 2)
+                    color: selected ? Color.shelfBlue.opacity(0.13) : Color.black.opacity(hover ? 0.09 : 0),
+                    radius: hover || selected ? 6 : 0, y: hover ? 3 : 0)
         }
         .overlay { SelectionGleam(selected: selected) }
         .overlay(
@@ -121,12 +134,58 @@ struct ShelfCard: View {
         .onTapGesture { select(.workspace) }
         .onHover { hover = $0 }
         .offset(y: hover && !reduce ? -2 : 0)
-        .animation(reduce ? nil : .spring(duration: 0.26), value: hover)
+        .animation(reduce ? nil : .easeOut(duration: 0.13), value: hover)
         .animation(reduce ? nil : .snappy(duration: 0.2), value: selected)
         .animation(reduce ? nil : .easeInOut(duration: 0.2), value: issues)
         .accessibilityElement(children: .contain)
         .accessibilityLabel(product.name)
         .accessibilityAddTraits(selected ? .isSelected : [])
+    }
+}
+
+private struct CardGitLine: View {
+    let store: LibraryStore
+    let workspaceID: UUID?
+    let quickCommit: ((GitSnapshot) -> Void)?
+
+    private func change(_ git: GitSnapshot?) -> (String, Color) {
+        if workspaceID == nil { return ("未关联目录", .secondary) }
+        guard let git else { return ("读取中", .secondary) }
+        if let error = git.error { return (error == "未关联 Git" ? "无仓库" : "需检查", .secondary) }
+        if git.conflicts > 0 { return ("\(git.conflicts) 项冲突", .red) }
+        return git.changes > 0 ? ("\(git.changes) 项改动", .orange) : ("无改动", .secondary)
+    }
+
+    var body: some View {
+        let git = workspaceID.flatMap { store.cardGit($0) }
+        let status = change(git)
+        HStack(spacing: 7) {
+            Image(systemName: "arrow.triangle.branch").frame(width: 16)
+                .foregroundStyle(git?.isDetached == true ? Color.orange : .secondary)
+                .accessibilityHidden(true)
+            Text(git?.branch.nonEmpty ?? (workspaceID == nil ? "工程" : "Git"))
+                .lineLimit(2).truncationMode(.middle).fontDesign(.monospaced).fontWeight(.semibold)
+                .fixedSize(horizontal: false, vertical: true)
+                .foregroundStyle(git?.isDetached == true ? Color.orange : .primary)
+                .contentTransition(.opacity)
+                .help(git?.error ?? git?.branch ?? "等待刷新")
+            Spacer(minLength: 4)
+            if let git, git.canQuickCommit, let quickCommit {
+                Button {
+                    quickCommit(git)
+                } label: {
+                    HStack(spacing: 3) {
+                        Text("\(git.changes) 项待提交")
+                        Image(systemName: "chevron.right").font(.caption2)
+                    }.foregroundStyle(.orange).contentShape(Rectangle())
+                }
+                .buttonStyle(.plain).fixedSize()
+                .help("快速提交到 \(git.branch)…")
+                .accessibilityLabel("快速提交到 \(git.branch)，共 \(git.changes) 项改动")
+            } else {
+                Text(status.0).foregroundStyle(status.1).lineLimit(1)
+            }
+        }
     }
 }
 

@@ -1,0 +1,98 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' data:; connect-src 'self'; base-uri 'none'; form-action 'none'; object-src 'none'">
+  <meta name="referrer" content="no-referrer">
+  <meta name="format-detection" content="telephone=no">
+  <meta name="color-scheme" content="light dark">
+  <title>更多作品</title>
+  <link rel="icon" href="data:,">
+  <link rel="stylesheet" href="style.css">
+  <script src="app.js" defer></script>
+</head>
+<body>
+  <header>
+    <div class="intro">
+      <h1>更多作品</h1>
+      <p id="developer"></p>
+      <nav aria-label="跳到分类" hidden></nav>
+    </div>
+    <svg class="art" viewBox="0 0 188 151" aria-hidden="true">
+      <defs>
+        <linearGradient id="tray" x2=".25" y2="1">
+          <stop stop-color="#609bff"/><stop offset="1" stop-color="#1457d7"/>
+        </linearGradient>
+        <linearGradient id="pocket" x2=".25" y2="1">
+          <stop stop-color="#b8dfff"/><stop offset=".35" stop-color="#79b7ff"/><stop offset="1" stop-color="#2a76f2"/>
+        </linearGradient>
+        <linearGradient id="mint" x2="1" y2="1">
+          <stop stop-color="#6ae3ca"/><stop offset="1" stop-color="#05a58c"/>
+        </linearGradient>
+        <linearGradient id="sun" x2=".2" y2="1">
+          <stop stop-color="#ffe371"/><stop offset="1" stop-color="#fe8953"/>
+        </linearGradient>
+        <linearGradient id="purple" x2=".7" y2="1">
+          <stop stop-color="#b4a1ff"/><stop offset="1" stop-color="#6140e8"/>
+        </linearGradient>
+        <path id="spark" d="M0-10Q1-1 9 0Q1 1 0 10Q-1 1-9 0Q-1-1 0-10"/>
+      </defs>
+      <g class="tray">
+        <g transform="rotate(-6 94 90)">
+          <rect x="35" y="47" width="117" height="83" rx="22" fill="url(#tray)"/>
+          <g transform="translate(23 40) rotate(-17 30 30)">
+            <rect width="60" height="60" rx="17" fill="#128c81"/>
+            <rect y="-3" width="60" height="60" rx="17" fill="url(#mint)"/>
+            <path d="m15 27 10 10 20-21" stroke="#fff" stroke-width="7" stroke-linecap="round" stroke-linejoin="round" fill="none"/>
+          </g>
+          <g transform="translate(100 37) rotate(22 30 30)">
+            <rect width="60" height="60" rx="17" fill="#ed784e"/>
+            <rect y="-3" width="60" height="60" rx="17" fill="url(#sun)"/>
+            <path d="M30 8 36 20 49 22 39 32 41 45 30 39 19 45 21 32 11 22 24 20Z" fill="#fff"/>
+          </g>
+          <g class="game-tile">
+            <rect x="61" y="21" width="67" height="67" rx="19" fill="#5d43cb"/>
+            <rect x="61" y="18" width="67" height="67" rx="19" fill="url(#purple)"/>
+            <path d="M84 37Q92 39 105 37C114 36 119 59 115 64Q111 70 103 60H86Q78 70 74 64C70 59 75 36 84 37" fill="#fff"/>
+            <path d="M81 48h9m-4.5-4.5v9" stroke="#7755df" stroke-width="3.2" stroke-linecap="round"/>
+            <circle cx="102" cy="50" r="2.3" fill="#7755df"/><circle cx="108" cy="45" r="2.3" fill="#7755df"/>
+          </g>
+          <path d="M35 77Q94 92 152 77L146 117Q144 134 127 134H60Q43 134 41 117Z" fill="#2060ca"/>
+          <path d="M34 74Q94 88 153 74L147 114Q145 131 127 131H60Q42 131 40 114Z" fill="url(#pocket)" stroke="#cceaff" stroke-width="1.4"/>
+          <path d="M84 99Q94 111 104 99" stroke="#fff" stroke-width="5" fill="none" stroke-linecap="round"/>
+        </g>
+        <use href="#spark" x="35" y="19" fill="#ffb52d"/>
+        <use href="#spark" x="170" y="106" fill="#885fee"/>
+        <circle cx="154" cy="17" r="3.5" fill="#4da6ff"/>
+        <circle cx="20" cy="115" r="3.5" fill="#4ac7aa"/>
+      </g>
+    </svg>
+  </header>
+
+  <main aria-busy="true">
+    <div class="state" role="status"><span class="spinner"></span>正在加载作品…</div>
+  </main>
+  <noscript>请启用 JavaScript 后重新打开。</noscript>
+  <footer>
+    <p id="return">关闭此页即可返回原应用</p>
+    <p>按来源应用和商店汇总访问与点击次数</p>
+    <a id="feedback" hidden>联系开发者</a>
+  </footer>
+  <p id="notice" role="status" aria-atomic="true"></p>
+
+  <template id="templates">
+    <svg class="game" viewBox="0 0 24 24" aria-hidden="true">
+      <path d="M7 5C3 5 1 14 2 17Q3 21 8 16H16Q21 21 22 17C23 14 21 5 17 5Z"/>
+      <path d="M6 10.5h4M8 8.5v4m7-1h.2m2.8-2h.2"/>
+    </svg>
+    <svg class="app" viewBox="0 0 24 24" aria-hidden="true">
+      <rect x="3" y="3" width="7" height="7" rx="2"/>
+      <rect x="14" y="3" width="7" height="7" rx="2"/>
+      <rect x="3" y="14" width="7" height="7" rx="2"/>
+      <rect x="14" y="14" width="7" height="7" rx="2"/>
+    </svg>
+    <svg class="down" viewBox="0 0 16 16" aria-hidden="true"><path d="m4 6 4 4 4-4"/></svg>
+  </template>
+</body>
+</html>

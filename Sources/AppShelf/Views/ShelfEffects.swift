@@ -32,29 +32,28 @@ struct SelectionGleam: View {
     let selected: Bool
     @Environment(\.accessibilityReduceMotion) private var reduce
     var body: some View {
-        GeometryReader { geo in
-            let size = geo.size
-            let radius: CGFloat = 16
-            if !reduce {
-                Color.clear.keyframeAnimator(initialValue: CGFloat(1), trigger: selected) { color, phase in
-                    color.overlay {
-                        if selected && phase < 1 {
+        if !reduce {
+            Color.clear.keyframeAnimator(initialValue: CGFloat(1), trigger: selected) { color, phase in
+                color.overlay {
+                    if selected && phase < 1 {
+                        GeometryReader { geo in
                             LinearGradient(
                                 colors: [.clear, .accentColor.opacity(0.12), .clear],
                                 startPoint: .leading, endPoint: .trailing
                             )
-                            .frame(width: size.width * 0.45, height: size.height * 1.5)
+                            .frame(width: geo.size.width * 0.45, height: geo.size.height * 1.5)
                             .rotationEffect(.degrees(17))
-                            .offset(x: size.width * (phase * 2 - 1))
+                            .offset(x: geo.size.width * (phase * 2 - 1))
                         }
+                        .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
                     }
-                } keyframes: { _ in
-                    MoveKeyframe(0)
-                    CubicKeyframe(1, duration: 0.45)
                 }
-                .clipShape(RoundedRectangle(cornerRadius: radius, style: .continuous))
+            } keyframes: { _ in
+                MoveKeyframe(0)
+                CubicKeyframe(1, duration: 0.36)
             }
-        }.allowsHitTesting(false).accessibilityHidden(true)
+            .allowsHitTesting(false).accessibilityHidden(true)
+        }
     }
 }
 

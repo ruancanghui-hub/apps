@@ -1,16 +1,61 @@
 import Foundation
 import Observation
 
+/// The registry is unobserved. Each view subscribes only to the requested
+/// workspace and to the kind of change it can display.
+@MainActor @Observable
+private final class WorkspaceGitState {
+    @ObservationIgnored private var latest: GitSnapshot?
+    // Automatic refresh must not erase evidence of a branch switch before opening an editor.
+    private(set) var branchReference: GitSnapshot?
+    private var cardStatus: GitSnapshot.CardStatus?
+    private var revision = 0
+
+    var card: GitSnapshot? {
+        _ = cardStatus
+        return latest
+    }
+
+    var detail: GitSnapshot? {
+        _ = revision
+        return latest
+    }
+
+    func publish(_ state: GitSnapshot?) {
+        if state == nil {
+            branchReference = nil
+        } else if branchReference == nil, state?.error == nil {
+            branchReference = state
+        }
+        latest = state
+        if cardStatus != state?.cardStatus { cardStatus = state?.cardStatus }
+        revision &+= 1
+    }
+
+    func acknowledgeBranch() {
+        if latest?.error == nil { branchReference = latest }
+    }
+}
+
 @MainActor @Observable
 final class LibraryStore {
     private var database: Database?
-    private(set) var library = Catalog()
+    private(set) var library = Catalog() {
+        didSet { index = LibraryIndex(library.products) }
+    }
+    private(set) var index = LibraryIndex([])
     private(set) var snapshots: [UUID: GitSnapshot] = [:]
+    /// Sparse search index. Only the fields used by LibraryQuery are current.
+    private(set) var queryGit: [UUID: GitSnapshot] = [:]
+    @ObservationIgnored private var workspaceStates: [UUID: WorkspaceGitState] = [:]
+    @ObservationIgnored var resumeDrafts: [UUID: ResumeDraft] = [:]
     private(set) var notification = ""
     private(set) var messageID = UUID()
     private(set) var fatalMessage = ""
     private(set) var refreshing = false
     @ObservationIgnored private var batchTargets = Set<Workspace.Location>()
+    @ObservationIgnored private var runningTargets = Set<Workspace.Location>()
+    @ObservationIgnored private var directReads: [Workspace.Location: UInt64] = [:]
     @ObservationIgnored private var completedAt: Date?
     @ObservationIgnored private var latest: [UUID: UInt64] = [:]
     @ObservationIgnored private var serial: UInt64 = 0
@@ -21,6 +66,19 @@ final class LibraryStore {
     var products: [Product] { library.products }
     var roots: [String] { library.roots }
     var ignored: [String] { library.ignored }
+
+    private func gitState(_ id: UUID) -> WorkspaceGitState {
+        if let existing = workspaceStates[id] { return existing }
+        let state = WorkspaceGitState()
+        workspaceStates[id] = state
+        return state
+    }
+
+    func cardGit(_ id: UUID) -> GitSnapshot? { gitState(id).card }
+    func workspaceGit(_ id: UUID) -> GitSnapshot? { gitState(id).detail }
+    func branchReference(_ id: UUID) -> GitSnapshot? { gitState(id).branchReference ?? workspaceGit(id) }
+    func acknowledgeBranch(_ id: UUID) { gitState(id).acknowledgeBranch() }
+
     var defaultTool: DevTool {
         didSet { UserDefaults.standard.set(defaultTool.rawValue, forKey: "defaultTool") }
     }
@@ -35,7 +93,10 @@ final class LibraryStore {
                 )
                 .appendingPathComponent("AppShelf", isDirectory: true)
             let db = try Database(folder: support)
-            library = try db.load()
+            var loaded = try db.load()
+            loaded.reconcileHomeVolume()
+            library = loaded
+            index = LibraryIndex(library.products)
             database = db
         } catch {
             fatalMessage = "无法读取本地资料库，已暂停写入。\n\(error.localizedDescription)"
@@ -83,12 +144,36 @@ final class LibraryStore {
                 }
             }
         }
+        // The editor, import sheet and settings also use this path for metadata
+        // changes. Keep the snapshots and observers of unchanged workspaces.
+        let previous = liveLocations
         guard commit(incoming) else { return false }
-        libraryGeneration = UUID()
-        snapshots.removeAll()
-        latest.removeAll()
-        refreshAll()
+        if previous != liveLocations {
+            libraryGeneration = UUID()
+            directReads.removeAll()
+            refreshAll()
+        } else if snapshots.isEmpty {
+            refreshIfNeeded()
+        }
         return true
+    }
+
+    private var liveLocations: Set<Workspace.Location> {
+        Set(products.lazy.filter { !$0.archived }.flatMap(\.workspaces).map(\.location))
+    }
+
+    private func invalidate(_ ids: Set<UUID>) {
+        guard !ids.isEmpty else { return }
+        for id in ids {
+            resumeDrafts[id] = nil
+            workspaceStates.removeValue(forKey: id)?.publish(nil)
+            latest[id] = nil
+        }
+        if !ids.isDisjoint(with: queryGit.keys) {
+            queryGit = queryGit.filter { !ids.contains($0.key) }
+        }
+        snapshots = snapshots.filter { !ids.contains($0.key) }
+        completedAt = nil
     }
 
     @discardableResult
@@ -108,12 +193,7 @@ final class LibraryStore {
             let previous = Set(products.flatMap(\.workspaces).map(\.location))
             let remaining = Set(value.products.flatMap(\.workspaces).map(\.location))
             let removed = previous.subtracting(remaining)
-            if !removed.isEmpty {
-                let ids = Set(removed.map(\.id))
-                snapshots = snapshots.filter { !ids.contains($0.key) }
-                latest = latest.filter { !ids.contains($0.key) }
-                completedAt = nil
-            }
+            invalidate(Set(removed.map(\.id)))
             library = value
             return true
         } catch {
@@ -125,34 +205,65 @@ final class LibraryStore {
     func stopRefresh() {
         refreshJob?.cancel()
         refreshJob = nil
-        refreshing = false
+        runningTargets.removeAll()
+        if refreshing { refreshing = false }
     }
 
     func refreshIfNeeded(priority: UUID? = nil, now: Date = .now) {
         guard !refreshing else { return }
-        if let completedAt, (0..<30).contains(now.timeIntervalSince(completedAt)) {
-            let targets = products.filter { !$0.archived }.flatMap(\.workspaces).map(\.location)
-            if batchTargets == Set(targets) { return }
+        if let completedAt, (0..<120).contains(now.timeIntervalSince(completedAt)) {
+            let targets = liveLocations
+            if batchTargets == targets {
+                // Returning from the editor should not launch Git for the entire
+                // catalog. A priority read never extends the full-pass deadline.
+                if let priority, let focus = targets.first(where: { $0.id == priority }),
+                    needsRead(focus, after: 30, now: now)
+                {
+                    schedule([focus], priority: priority, fullPass: false)
+                }
+                return
+            }
         }
         refreshAll(priority: priority)
     }
 
-    func refreshSelectionIfNeeded(_ workspace: Workspace) async {
-        if refreshing && batchTargets.contains(workspace.location) { return }
-        if let last = snapshots[workspace.id]?.checkedAt, Date().timeIntervalSince(last) < 12 { return }
+    private func needsRead(_ location: Workspace.Location, after interval: TimeInterval, now: Date) -> Bool {
+        guard !runningTargets.contains(location), directReads[location] == nil else { return false }
+        guard let state = snapshots[location.id] else { return true }
+        return !(0..<interval).contains(now.timeIntervalSince(state.checkedAt))
+    }
+
+    func refreshSelectionIfNeeded(_ workspace: Workspace, maximumAge: TimeInterval = 12) async {
+        guard !Task.isCancelled, needsRead(workspace.location, after: maximumAge, now: .now) else { return }
         await refresh(workspace)
     }
 
+    /// A key window follows just its selection. SwiftUI cancels this task on
+    /// deactivation, a change of selection, or window closure.
+    func followSelection(_ workspace: Workspace) async {
+        do {
+            try await Task.sleep(for: .milliseconds(140))
+            while !Task.isCancelled {
+                await refreshSelectionIfNeeded(workspace, maximumAge: 0.5)
+                try await Task.sleep(for: .seconds(12))
+            }
+        } catch { return }
+    }
+
     func refreshAll(priority: UUID? = nil) {
-        stopRefresh()
-        completedAt = nil
         let live = products.filter { !$0.archived }
         var spaces = live.compactMap { $0.active?.location }
         let activeIDs = Set(spaces.map(\.id))
         spaces += live.flatMap(\.workspaces).filter { !activeIDs.contains($0.id) }.map(\.location)
         if let i = spaces.firstIndex(where: { $0.id == priority }) { spaces.swapAt(i, 0) }
-        batchTargets = Set(spaces)
+        schedule(spaces, priority: priority, fullPass: true)
+    }
+
+    private func schedule(_ spaces: [Workspace.Location], priority: UUID?, fullPass: Bool) {
+        stopRefresh()
+        if fullPass { completedAt = nil }
         guard !spaces.isEmpty else { return }
+        runningTargets = Set(spaces)
         // Give the whole pass one token. A later manual read always wins over a delayed batch.
         serial += 1
         let token = serial
@@ -179,7 +290,11 @@ final class LibraryStore {
                 if !Task.isCancelled && !batch.isEmpty { publish(batch, token: token) }
             }
             guard !Task.isCancelled else { return }
-            completedAt = .now
+            if fullPass {
+                batchTargets = runningTargets
+                completedAt = .now
+            }
+            runningTargets.removeAll()
             refreshing = false
             refreshJob = nil
         }
@@ -188,13 +303,21 @@ final class LibraryStore {
     private func publish(_ batch: [(Workspace.Location, GitSnapshot)], token: UInt64) {
         let current = Set(products.flatMap(\.workspaces).map(\.location))
         var updated = snapshots
+        var search = queryGit
         var changed = false
+        var indexChanged = false
         for (location, state) in batch {
             guard current.contains(location), token > (latest[location.id] ?? 0) else { continue }
             latest[location.id] = token
             updated[location.id] = state
+            gitState(location.id).publish(state)
+            if !state.matchesQueryFields(of: search[location.id]) {
+                search[location.id] = state.matchesQueryFields(of: nil) ? nil : state
+                indexChanged = true
+            }
             changed = true
         }
+        if indexChanged { queryGit = search }
         if changed { snapshots = updated }
     }
 
@@ -203,10 +326,40 @@ final class LibraryStore {
         serial += 1
         let token = serial
         let generation = libraryGeneration
-        let state = await GitReader.snapshot(for: workspace.location)
+        let location = workspace.location
+        directReads[location] = token
+        defer { if directReads[location] == token { directReads[location] = nil } }
+        let state = await GitReader.snapshot(for: location)
         if !Task.isCancelled && generation == libraryGeneration {
-            publish([(workspace.location, state)], token: token)
+            publish([(location, state)], token: token)
         }
         return state
+    }
+}
+
+extension Catalog {
+    /// macOS can assign a different device number to the data volume after
+    /// reboot. Only reconcile a common change corroborated by distinct inodes
+    /// at their original, non-symlinked paths on the user's home volume.
+    mutating func reconcileHomeVolume(home: String = NSHomeDirectory()) {
+        guard let device = PathTools.identity(home).split(separator: ":").first else { return }
+        var matches: [Substring: Set<Substring>] = [:]
+        var candidates: [(product: Int, space: Int, oldDevice: Substring, identity: String)] = []
+        for (p, product) in products.enumerated() {
+            for (w, workspace) in product.workspaces.enumerated() {
+                let saved = workspace.identity.split(separator: ":", omittingEmptySubsequences: false)
+                guard saved.count == 2, saved[0] != device, Int32(saved[0]) != nil,
+                    workspace.path.hasPrefix(home + "/"),
+                    URL(fileURLWithPath: workspace.path).resolvingSymlinksInPath().path == workspace.path
+                else { continue }
+                let current = PathTools.identity(workspace.path)
+                guard current == "\(device):\(saved[1])" else { continue }
+                matches[saved[0], default: []].insert(saved[1])
+                candidates.append((p, w, saved[0], current))
+            }
+        }
+        for item in candidates where (matches[item.oldDevice]?.count ?? 0) > 1 {
+            products[item.product].workspaces[item.space].identity = item.identity
+        }
     }
 }

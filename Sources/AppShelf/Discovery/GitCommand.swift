@@ -1,8 +1,14 @@
 import Foundation
 
-/// One subprocess at a time per instance. No shell, writable Git operation or
-/// interactive transport is needed to inspect a working tree.
+/// One Git subprocess at a time per instance. Background reads are isolated
+/// from global configuration and hooks. Only an explicit commit uses hooks.
 final class GitCommand: @unchecked Sendable {
+    enum Mode: Sendable {
+        case inspection
+        case userIgnores
+        case commit(index: String)
+    }
+
     enum Failure: Error, Equatable {
         case unavailable, timedOut, cancelled, tooLarge
         case exit(Int32)
@@ -20,22 +26,35 @@ final class GitCommand: @unchecked Sendable {
         if process.isRunning { process.terminate() }
     }
 
-    private func run(at path: String, arguments: [String], timeout: TimeInterval) throws -> Data {
+    private func run(at path: String, arguments: [String], timeout: TimeInterval, mode: Mode) throws -> Data {
         let pipe = Pipe()
         process.executableURL = URL(fileURLWithPath: "/usr/bin/git")
-        process.arguments =
-            [
-                "--no-optional-locks", "--no-pager", "-C", path,
-                "-c", "core.fsmonitor=false", "-c", "core.hooksPath=/dev/null",
-                "-c", "maintenance.auto=false", "-c", "gc.auto=0",
-                "-c", "core.untrackedCache=false", "-c", "core.preloadIndex=false",
-            ] + arguments
-        process.environment = [
+        var options = [
+            "--no-optional-locks", "--no-pager", "-C", path,
+            "-c", "core.fsmonitor=false", "-c", "maintenance.auto=false", "-c", "gc.auto=0",
+            "-c", "core.untrackedCache=false", "-c", "core.preloadIndex=false",
+        ]
+        var environment = [
+            "HOME": NSHomeDirectory(),
             "PATH": "/usr/bin:/bin", "LC_ALL": "C", "GIT_OPTIONAL_LOCKS": "0",
             "GIT_TERMINAL_PROMPT": "0", "GIT_ALLOW_PROTOCOL": "", "GIT_NO_LAZY_FETCH": "1",
-            "GIT_CONFIG_NOSYSTEM": "1", "GIT_CONFIG_GLOBAL": "/dev/null",
             "GIT_CEILING_DIRECTORIES": (path as NSString).deletingLastPathComponent,
         ]
+        environment["XDG_CONFIG_HOME"] = ProcessInfo.processInfo.environment["XDG_CONFIG_HOME"]
+        if case .inspection = mode {
+            environment["GIT_CONFIG_NOSYSTEM"] = "1"
+            environment["GIT_CONFIG_GLOBAL"] = "/dev/null"
+        }
+        if case .commit(let index) = mode {
+            environment["GIT_INDEX_FILE"] = index
+            environment["PATH"] = "/usr/bin:/bin:/usr/sbin:/sbin:/opt/homebrew/bin:/usr/local/bin"
+            environment["TMPDIR"] = NSTemporaryDirectory()
+            environment["USER"] = NSUserName()
+        } else {
+            options += ["-c", "core.hooksPath=/dev/null"]
+        }
+        process.arguments = options + arguments
+        process.environment = environment
         process.standardInput = FileHandle.nullDevice
         process.standardError = FileHandle.nullDevice
         process.standardOutput = pipe
@@ -72,7 +91,9 @@ final class GitCommand: @unchecked Sendable {
         return result
     }
 
-    static func output(at path: String, _ arguments: [String], timeout: TimeInterval = 6) async throws -> Data {
+    static func output(
+        at path: String, _ arguments: [String], timeout: TimeInterval = 6, mode: Mode = .inspection
+    ) async throws -> Data {
         guard !Task.isCancelled else { throw Failure.cancelled }
         guard path.hasPrefix("/"), path != "/", !path.utf8.contains(0) else { throw Failure.unavailable }
         let command = GitCommand()
@@ -82,7 +103,7 @@ final class GitCommand: @unchecked Sendable {
                 DispatchQueue.global(qos: qos).async {
                     continuation.resume(
                         with: Result {
-                            try command.run(at: path, arguments: arguments, timeout: timeout)
+                            try command.run(at: path, arguments: arguments, timeout: timeout, mode: mode)
                         })
                 }
             }

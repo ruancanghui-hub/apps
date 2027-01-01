@@ -1,0 +1,57 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <title>更多作品 · 双入口联调</title>
+  <link rel="stylesheet" href="host.css">
+  <script src="host.js" defer></script>
+</head>
+<body>
+  <main>
+    <header>
+      <h1>双入口联调</h1>
+      <p>摘一颗苹果或写一条待办，打开「更多作品」再返回，检查进度。</p>
+    </header>
+    <div class="options">
+      <div class="segment" role="group" aria-label="分发渠道">
+        <button data-channel="ios-main" aria-pressed="true">iOS</button>
+        <button data-channel="android-main" aria-pressed="false">Android</button>
+      </div>
+      <button id="new" aria-pressed="false">＋ 加入星狐弹弹</button>
+    </div>
+    <div class="pair">
+      <section class="orchard" aria-label="游戏主菜单">
+        <span class="tag">游戏主菜单</span>
+        <h2>果园蛇蛇</h2>
+        <button id="harvest" aria-label="摘一颗苹果">
+          <svg viewBox="0 0 190 180" aria-hidden="true">
+            <ellipse cx="95" cy="160" rx="65" ry="9" fill="#235434" opacity=".13"/>
+            <path d="M96 58q-7-31-19-34" stroke="#612b15" stroke-width="8" stroke-linecap="round" fill="none"/>
+            <path d="M94 40q8-38 47-28-11 35-47 28" fill="#509033"/>
+            <path d="M94 49C26 16 5 99 48 142q16 20 44 10 33 12 50-7c44-51 21-126-48-96" fill="#ff523d"/>
+            <path d="M44 87Q44 68 65 64" stroke="#ffc6a4" stroke-width="10" stroke-linecap="round" fill="none"/>
+            <path d="M90 115q8 9 15 0" stroke="#60231e" stroke-width="4" stroke-linecap="round" fill="none"/>
+            <g fill="#60231e"><circle cx="76" cy="104" r="5"/><circle cx="118" cy="104" r="5"/></g>
+          </svg>
+        </button>
+        <p aria-live="polite">已收集 <strong id="score">0</strong> 颗苹果</p>
+        <button class="open" data-source="orchard" data-position="menu">更多作品</button>
+      </section>
+      <section class="lessdo" aria-label="应用首页">
+        <span class="tag">应用首页</span>
+        <h2>LessDo</h2>
+        <label for="draft">今日待办</label>
+        <textarea id="draft" maxlength="300" placeholder="记下今天想完成的一件事…"></textarea>
+        <p>草稿仅在当前页面保留</p>
+        <button class="open" data-source="lessdo" data-position="home">更多作品</button>
+      </section>
+    </div>
+    <footer>本地样例 · 使用虚拟商店资料，不会打开外部链接</footer>
+  </main>
+  <dialog aria-label="更多作品">
+    <div class="bar"><button id="back" autofocus>‹ 返回</button><span id="origin"></span></div>
+    <div id="page"></div>
+  </dialog>
+</body>
+</html>

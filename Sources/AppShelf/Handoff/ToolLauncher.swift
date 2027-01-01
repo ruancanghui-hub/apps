@@ -163,10 +163,7 @@ enum ToolLauncher {
     static func open(store: LibraryStore, product: Product, tool: DevTool) async {
         do {
             let target = try HandoffTarget(product)
-            if target.projectPath != target.path { _ = try await refreshed(store: store, product: product) }
-            guard let current = store.products.first(where: { $0.id == product.id }),
-                try HandoffTarget(current) == target
-            else { throw HandoffError.changed }
+            guard try await confirmBranch(store: store, product: product, tool: tool, target: target) else { return }
             try await launch(store: store, target: target, tool: tool, prompt: nil)
         } catch is CancellationError {
             return
@@ -175,8 +172,57 @@ enum ToolLauncher {
         }
     }
 
+    /// A reviewed task already has a fresh snapshot. Directory-only actions read one here.
+    static func confirmBranch(
+        store: LibraryStore, product: Product, tool: DevTool,
+        current: GitSnapshot? = nil, target: HandoffTarget, confirm: ((String) async throws -> Bool)? = nil
+    ) async throws -> Bool {
+        guard let space = product.active, target == (try HandoffTarget(product)) else { throw HandoffError.changed }
+        let visible = store.workspaceGit(space.id)?.branch.nonEmpty
+        let reference = store.branchReference(space.id)?.branch.nonEmpty
+        let git: GitSnapshot
+        if let current {
+            git = current
+        } else {
+            git = try await refreshed(store: store, product: product)
+        }
+        let previous = [visible, reference].compactMap { $0 }.first { $0 != git.branch }
+        if let problem = git.error {
+            guard problem == "未关联 Git", space.root.isEmpty, previous == nil, space.savedBranch.isEmpty
+            else { throw HandoffError.git(problem) }
+            return true
+        }
+
+        var warnings = [String]()
+        if let previous { warnings.append("此前显示　\(previous)") }
+        if !space.savedBranch.isEmpty, space.savedBranch != git.branch {
+            warnings.append("进度保存于　\(space.savedBranch)")
+        }
+        if git.isDetached { warnings.append("当前处于分离状态，建议先切换到开发分支。") }
+        guard !warnings.isEmpty else { return true }
+
+        let message = (["当前　" + HandoffPreview.summary(git)] + warnings + ["", target.path]).joined(separator: "\n")
+        if let confirm {
+            guard try await confirm(message) else { return false }
+        } else {
+            let alert = NSAlert()
+            alert.alertStyle = .warning
+            alert.messageText = "打开“\(product.name)”前请核对分支"
+            alert.informativeText = message
+            alert.addButton(withTitle: "取消").keyEquivalent = "\r"
+            alert.addButton(withTitle: "继续用 \(tool.rawValue) 打开")
+            guard alert.runModal() == .alertSecondButtonReturn else { return false }
+        }
+        let checked = try await refreshed(store: store, product: product)
+        guard checked.error == nil, checked.root == git.root, checked.branch == git.branch, checked.head == git.head,
+            checked.fingerprint == git.fingerprint, try HandoffTarget(product) == target
+        else { throw HandoffError.git("确认期间 Git 状态发生变化，已取消打开") }
+        return true
+    }
+
     static func launch(store: LibraryStore, target: HandoffTarget, tool: DevTool, prompt: String?) async throws {
         guard let app = ToolInstallation.locate(tool) else { throw HandoffError.unavailable(tool) }
+        let openingBranch = store.workspaceGit(target.workspaceID)?.branch
         do {
             try await app.launch(path: target.path, prompt: prompt)
         } catch let reason as HandoffError {
@@ -184,6 +230,9 @@ enum ToolLauncher {
         } catch {
             // Never display a system error containing the deep link and its prompt.
             throw HandoffError.launch
+        }
+        if openingBranch == store.workspaceGit(target.workspaceID)?.branch {
+            store.acknowledgeBranch(target.workspaceID)
         }
         store.markOpened(target.productID)
         store.toast("已请求打开 \(tool.rawValue)，请核对目标目录。")

@@ -3,10 +3,12 @@ import SwiftUI
 private enum ShelfSheet: Identifiable {
     case edit(Product)
     case scan([String])
+    case commit(QuickCommitRequest)
     var id: String {
         switch self {
         case .edit(let p): p.id.uuidString
         case .scan: "scan"
+        case .commit(let request): request.id.uuidString
         }
     }
 }
@@ -21,17 +23,22 @@ struct LibraryView: View {
     @State private var deleting: Product?
     @State private var dropping = false
     @State private var edits = DraftScratchpad()
-    @FocusState private var searchFocus: Bool
+    @State private var searchFocus = false
+    @State private var searchRequest = 0
+    @State private var keepSelectionOnClear: UUID?
     @FocusState private var gridFocus: Bool
     @Environment(\.accessibilityReduceMotion) private var reduce
     @Environment(\.scenePhase) private var phase
+    @Environment(\.controlActiveState) private var active
+    @Environment(PromoStudio.self) private var promotion
+    @Environment(\.openWindow) private var openWindow
 
     private var motion: Animation? { reduce ? nil : .snappy(duration: 0.24) }
     private var modal: Binding<Bool> { Binding(get: { deleting != nil }, set: { if !$0 { deleting = nil } }) }
 
     var body: some View {
-        let git = query.needsSnapshots ? store.snapshots : [:]
-        let results = query.select(store.products, git)
+        let git = query.needsSnapshots ? store.queryGit : [:]
+        let results = store.index.select(query, git)
         let current = results.first { $0.id == selected } ?? results.first
         NavigationSplitView {
             sidebar.navigationSplitViewColumnWidth(min: 170, ideal: 195, max: 260)
@@ -43,9 +50,14 @@ struct LibraryView: View {
                     if let app = current {
                         InspectorView(
                             store: store, product: app, edits: edits, page: $detail,
-                            match: query.matchingWorkspace(app, git),
+                            alternatives: query.alternatives(app, git),
                             pageMatch: query.matchingPage(app), edit: { sheet = .edit(app) },
-                            clear: { query.text = "" }
+                            clear: {
+                                if !query.text.isEmpty { keepSelectionOnClear = app.id }
+                                query.text = ""
+                                if query.scope == .modified { query.scope = .all }
+                                selected = app.id
+                            }, resume: { resume(app) }, quickCommit: { quickCommit(app, git: $0) }
                         )
                         .id(app.id)
                         .inspectorColumnWidth(min: 322, ideal: 354, max: 510)
@@ -70,6 +82,7 @@ struct LibraryView: View {
             case .edit(let product):
                 ProductEditor(store: store, product: product, saved: didSave)
             case .scan(let paths): ImportView(store: store, roots: paths)
+            case .commit(let request): QuickCommitView(store: store, request: request)
             }
         }
         .alert("从资料库移除“\(deleting?.name ?? "")”？", isPresented: modal) {
@@ -81,12 +94,22 @@ struct LibraryView: View {
             Text("将移除此卡片的本地进度和协议记录。工程目录、Git 仓库和公开页面都会保留。")
         }
         .focusedSceneValue(\.libraryActions, actions(for: current))
+        .onChange(of: store.index.iconPaths, initial: true) {
+            IconCache.shared.prepare(store.index.iconPaths)
+        }
         .onAppear { store.refreshIfNeeded(priority: current?.active?.id) }
+        .task(id: active == .key && sheet == nil ? current?.active?.location : nil) {
+            guard active == .key, sheet == nil, let space = current?.active else { return }
+            await store.followSelection(space)
+        }
         .onChange(of: store.products.count) { old, new in
             if new > old { showDetails = true }
         }
         .onChange(of: phase) { _, newValue in
-            if newValue == .active { store.refreshIfNeeded(priority: current?.active?.id) }
+            if newValue == .active {
+                IconCache.shared.prepare(store.index.iconPaths)
+                store.refreshIfNeeded(priority: current?.active?.id)
+            }
         }
         .onChange(of: results.map(\.id)) { _, ids in
             if !ids.contains(where: { $0 == selected }) {
@@ -99,7 +122,8 @@ struct LibraryView: View {
             }
         }
         .onChange(of: query.text) { _, _ in
-            selected = results.first?.id
+            selected = keepSelectionOnClear ?? results.first?.id
+            keepSelectionOnClear = nil
             detail =
                 [.pending, .independent, .shared].contains(query.scope)
                     || results.first.flatMap { query.matchingPage($0) } != nil ? .agreements : .workspace
@@ -108,7 +132,10 @@ struct LibraryView: View {
 
     private func actions(for current: Product?) -> LibraryActions {
         LibraryActions(
-            search: { searchFocus = true }, add: create, scan: scan,
+            search: {
+                gridFocus = false
+                searchRequest &+= 1
+            }, add: create, scan: scan,
             open: {
                 if let app = current {
                     if app.workspaces.count > 1 && app.selectedWorkspaceID == nil {
@@ -118,9 +145,15 @@ struct LibraryView: View {
                         open(app, app.preferredTool ?? store.defaultTool)
                     }
                 }
-            }, handoff: { if let app = current { choose(app, .handoff) } },
-            refresh: { store.refreshAll(priority: current?.active?.id) },
+            }, resume: { if let app = current { resume(app) } },
+            handoff: { if let app = current { choose(app, .handoff) } },
+            refresh: { refresh(current) },
             canOpen: current?.active != nil)
+    }
+
+    private func refresh(_ product: Product?) {
+        IconCache.shared.prepare(store.index.iconPaths, force: true)
+        store.refreshAll(priority: product?.active?.id)
     }
 
     private var dropTarget: some View {
@@ -154,6 +187,23 @@ struct LibraryView: View {
             ) {
                 Section("资料库") { sidebarRows([.all, .recent, .favorite, .modified, .multiple]) }
                 Section("上线资料") { sidebarRows([.pending, .independent, .shared]) }
+                Section("互推") {
+                    Button {
+                        promotion.growthSelection = selected
+                        openWindow(id: "growth")
+                    } label: {
+                        Label("应用运营", systemImage: "storefront")
+                    }.buttonStyle(.plain)
+                    ForEach(PromoPage.allCases, id: \.self) { page in
+                        Button {
+                            promotion.present(page)
+                            openWindow(id: "promotion")
+                        } label: {
+                            Label(page.rawValue, systemImage: page.icon)
+                                .frame(maxWidth: .infinity, alignment: .leading).contentShape(Rectangle())
+                        }.buttonStyle(.plain)
+                    }
+                }
                 Section("整理") { sidebarRows([.archive]) }
             }.listStyle(.sidebar)
             Divider()
@@ -170,9 +220,9 @@ struct LibraryView: View {
 
     private func sidebarRows(_ keys: [LibraryScope]) -> some View {
         ForEach(keys) { s in
-            let git = s.needsSnapshots ? store.snapshots : [:]
+            let git = s.needsSnapshots ? store.queryGit : [:]
             Label(s.rawValue, systemImage: s.symbol)
-                .badge(store.products.filter { s.includes($0, git) }.count)
+                .badge(store.index.count(s, git))
                 .tag(s)
         }
     }
@@ -181,18 +231,16 @@ struct LibraryView: View {
         ToolbarItem(placement: .principal) {
             HStack(spacing: 6) {
                 Image(systemName: "magnifyingglass").foregroundStyle(.secondary)
-                TextField("搜索应用、目录、仓库或网址", text: $query.text)
-                    .textFieldStyle(.plain).focused($searchFocus)
-                    .onSubmit {
-                        if let app = current {
-                            choose(app, detail)
-                            gridFocus = true
-                        }
-                    }
-                    .onExitCommand {
+                ShelfSearchField(
+                    prompt: "搜索应用、分支、下一步、目录或网址", text: $query.text,
+                    focusRequest: searchRequest, focusChanged: { searchFocus = $0 },
+                    cancel: {
                         query.text = ""
-                        searchFocus = false
-                    }
+                        gridFocus = true
+                    },
+                    submit: {
+                        if let app = current { choose(app, detail) }
+                    })
                 if query.text.isEmpty {
                     Text("⌘K").foregroundStyle(.secondary).font(.caption)
                 } else {
@@ -210,7 +258,7 @@ struct LibraryView: View {
         }
         ToolbarItemGroup {
             Button {
-                if store.refreshing { store.stopRefresh() } else { store.refreshAll(priority: current?.active?.id) }
+                if store.refreshing { store.stopRefresh() } else { refresh(current) }
             } label: {
                 if store.refreshing { ProgressView().controlSize(.small) } else { Image(systemName: "arrow.clockwise") }
             }.help(store.refreshing ? "停止刷新" : "刷新 Git 状态")
@@ -242,7 +290,7 @@ struct LibraryView: View {
                 HStack(spacing: 10) {
                     Text("\(results.count) 款应用").font(.headline).monospacedDigit().contentTransition(.numericText())
                     Spacer()
-                    let platforms = Set(store.products.flatMap(\.platforms)).sorted()
+                    let platforms = store.index.platforms
                     if !platforms.isEmpty {
                         Menu {
                             Picker("平台", selection: $query.platform) {
@@ -291,16 +339,16 @@ struct LibraryView: View {
                     ) {
                         ForEach(apps) { app in
                             ShelfCard(
-                                product: app, git: app.active.flatMap { store.snapshots[$0.id] },
+                                store: store, product: app,
+                                subtitle: store.index.subtitles[app.id] ?? "",
+                                issues: store.index.issues[app.id] ?? 0,
                                 selected: id == app.id,
-                                select: { choose(app, $0) }, favorite: { toggleFavorite(app) }, locate: { locate(app) }
+                                select: { choose(app, $0) }, favorite: { toggleFavorite(app) }, locate: { locate(app) },
+                                resume: { resume(app) }, quickCommit: { quickCommit(app, git: $0) }
                             )
-                            .id(app.id)
                             .contextMenu { menu(for: app) }
-                            .transition(reduce ? .identity : .scale(scale: 0.96).combined(with: .opacity))
                         }
                     }.padding(.horizontal, 20).padding(.vertical, 15)
-                        .animation(motion, value: apps.map(\.id))
                 }
                 .focusable().focused($gridFocus).focusEffectDisabled()
                 .onMoveCommand { direction in
@@ -318,21 +366,28 @@ struct LibraryView: View {
                     detail = .workspace
                     withAnimation(motion) { proxy.scrollTo(apps[index].id) }
                 }
-                .onKeyPress(.return) {
+                .onKeyPress(.return, phases: .down) { key in
+                    guard !key.modifiers.contains(.command) else { return .ignored }
                     if let current { choose(current, detail) }
                     return .handled
                 }
-                .onChange(of: query.text) { _, _ in if let first = apps.first { proxy.scrollTo(first.id, anchor: .top) }
+                .onChange(of: apps.first?.id) { _, first in
+                    if let first, !query.term.isEmpty { proxy.scrollTo(first, anchor: .top) }
                 }
             }
         }
     }
 
     @ViewBuilder private func menu(for app: Product) -> some View {
+        Button("继续开发…") { resume(app) }.disabled(app.active == nil)
+        Button("我要推广…", systemImage: "megaphone") { openWindow(id: "social", value: app.id) }
+        if let space = app.active, let git = store.workspaceGit(space.id), git.canQuickCommit, !app.archived {
+            Button("快速提交到 \(git.branch)…") { quickCommit(app, git: git) }
+        }
         Button("在 Finder 中打开") { locate(app) }.disabled(app.active == nil)
         if let space = app.active {
             Button("复制工程路径") { ShelfPanel.copy(space.path, store) }
-            let remote = space.web(store.snapshots[space.id])
+            let remote = space.web(store.workspaceGit(space.id))
             if !remote.isEmpty, let url = URL(string: remote) {
                 Button("打开仓库网页") { NSWorkspace.shared.open(url) }
                 Button("复制仓库网页") { ShelfPanel.copy(remote, store) }
@@ -341,6 +396,10 @@ struct LibraryView: View {
                 Button("用 \(tool.rawValue) 打开") { open(app, tool) }
             }
             Button("准备交接") { choose(app, .handoff) }
+        }
+        Button("互推中心 · 资源与入口…") {
+            promotion.present(.resources, product: app)
+            openWindow(id: "promotion")
         }
         Button("上线协议") { choose(app, .agreements) }
         Divider()
@@ -367,14 +426,47 @@ struct LibraryView: View {
             sheet = .edit(app)
             return
         }
-        if query.matchingWorkspace(app, store.snapshots) != nil {
+        if !query.alternatives(app, store.queryGit).isEmpty {
             choose(app, .workspace)
             return
         }
         ShelfPanel.finder(space, store, product: app)
     }
+    private func quickCommit(_ app: Product, git: GitSnapshot) {
+        if app.workspaces.count > 1 && app.selectedWorkspaceID == nil {
+            choose(app, .workspace)
+            store.toast("请先选择要提交的工作区")
+            return
+        }
+        guard query.alternatives(app, store.queryGit).isEmpty else {
+            choose(app, .workspace)
+            return
+        }
+        if let request = QuickCommitRequest(product: app, git: git) {
+            sheet = .commit(request)
+        }
+    }
+
+    private func resume(_ app: Product) {
+        choose(app, .workspace)
+        guard let space = app.active, !space.path.isEmpty else {
+            sheet = .edit(app)
+            return
+        }
+        if !query.alternatives(app, store.queryGit).isEmpty { return }
+        if app.workspaces.count > 1 && app.selectedWorkspaceID == nil {
+            store.toast("请先选择工作区")
+            return
+        }
+        if edits.value(for: space).notes != HandoffDraft(space).notes {
+            detail = .handoff
+            store.toast("这里有未保存的交接内容，请先保存进度")
+            return
+        }
+        openWindow(id: "resume", value: app.id)
+    }
     private func open(_ app: Product, _ tool: DevTool) {
-        guard query.matchingWorkspace(app, store.snapshots) == nil else {
+        guard query.alternatives(app, store.queryGit).isEmpty else {
             choose(app, .workspace)
             return
         }
@@ -387,5 +479,7 @@ struct LibraryView: View {
         searchFocus = false
         gridFocus = true
     }
-    private func toggleFavorite(_ app: Product) { store.update(app.id) { $0.favorite.toggle() } }
+    private func toggleFavorite(_ app: Product) {
+        withAnimation(motion) { _ = store.update(app.id) { $0.favorite.toggle() } }
+    }
 }

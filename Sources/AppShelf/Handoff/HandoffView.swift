@@ -118,7 +118,7 @@ struct HandoffView: View {
             }
             Text(space.target).font(.caption).foregroundStyle(.secondary)
                 .fixedSize(horizontal: false, vertical: true).textSelection(.enabled)
-            if let git = store.snapshots[space.id] {
+            if let git = store.workspaceGit(space.id) {
                 Text(HandoffPreview.summary(git))
                     .font(.caption).foregroundStyle(git.changes > 0 ? Color.orange : Color.secondary)
             }
@@ -127,7 +127,7 @@ struct HandoffView: View {
 
     @ViewBuilder
     private func editor(_ space: Workspace) -> some View {
-        let git = store.snapshots[space.id]
+        let git = store.workspaceGit(space.id)
         let stale = git.map { HandoffDraft.isOutdated(space, snapshot: $0) } ?? false
         let dirty = HandoffDraft(space).notes != draft.notes
         HStack {
@@ -214,7 +214,7 @@ struct HandoffView: View {
             problem = "请先核对其他窗口保存的进度。"
             return
         }
-        let previous = product.active.flatMap { store.snapshots[$0.id] }
+        let previous = product.active.flatMap { store.workspaceGit($0.id) }
         problem = nil
         busy = true
         job = Task {

@@ -57,49 +57,29 @@ enum ShelfPanel {
     }
 }
 
-// Serialize decodes so a grid of large source icons never fans out into
-// simultaneous full-size image allocations. Only decoded thumbnails are cached.
-private actor Thumbnail {
-    static let shared = Thumbnail()
-    private let cache = NSCache<NSString, CGImage>()
-
-    private init() {
-        cache.countLimit = 100
-        cache.totalCostLimit = 8 * 1024 * 1024
-    }
-
-    func load(_ path: String) -> CGImage? {
-        guard !Task.isCancelled, path.hasPrefix("/") else { return nil }
-        if let image = cache.object(forKey: path as NSString) { return image }
-        let options: [CFString: Any] = [
-            kCGImageSourceCreateThumbnailFromImageAlways: true,
-            kCGImageSourceThumbnailMaxPixelSize: 128,
-            kCGImageSourceCreateThumbnailWithTransform: true,
-            kCGImageSourceShouldCacheImmediately: true,
-        ]
-        let url = URL(fileURLWithPath: path) as CFURL
-        guard let source = CGImageSourceCreateWithURL(url, [kCGImageSourceShouldCache: false] as CFDictionary),
-            !Task.isCancelled, let image = CGImageSourceCreateThumbnailAtIndex(source, 0, options as CFDictionary)
-        else { return nil }
-        cache.setObject(image, forKey: path as NSString, cost: image.bytesPerRow * image.height)
-        return image
-    }
-}
-
+@MainActor
 struct ShelfIcon: View {
-    let product: Product
-    var side: CGFloat = 50
-    @State private var thumbnail: CGImage?
+    private let name: String
+    private let iconPath: String
+    let side: CGFloat
+
+    init(product: Product, side: CGFloat = 50) {
+        name = product.name
+        iconPath = product.iconPath
+        self.side = side
+    }
+
     var body: some View {
-        let index = product.name.utf8.reduce(0) { ($0 + Int($1)) % 7 }
-        let tint: Color = [Color.indigo, .teal, .purple, .blue, .pink, .orange, .mint][index]
+        let slot = IconCache.shared.slot(for: iconPath)
         let shape = RoundedRectangle(cornerRadius: side * 0.235, style: .continuous)
         ZStack {
-            if let thumbnail {
+            if let thumbnail = slot.image {
                 Image(decorative: thumbnail, scale: 1).resizable().scaledToFit()
             } else {
+                let index = name.utf8.reduce(0) { ($0 + Int($1)) % 7 }
+                let tint: Color = [Color.indigo, .teal, .purple, .blue, .pink, .orange, .mint][index]
                 shape.fill(tint.gradient)
-                Text(product.name.prefix(1).uppercased()).font(
+                Text(name.prefix(1).uppercased()).font(
                     .system(size: side * 0.48, weight: .semibold, design: .rounded)
                 ).foregroundStyle(.white)
             }
@@ -107,11 +87,7 @@ struct ShelfIcon: View {
         .frame(width: side, height: side).clipShape(shape)
         .overlay(shape.stroke(.primary.opacity(0.065), lineWidth: 0.8))
         .accessibilityHidden(true)
-        .task(id: product.iconPath, priority: .utility) {
-            thumbnail = nil
-            let image = await Thumbnail.shared.load(product.iconPath)
-            if !Task.isCancelled { thumbnail = image }
-        }
+        .onChange(of: ObjectIdentifier(slot), initial: true) { IconCache.shared.request(slot) }
     }
 }
 

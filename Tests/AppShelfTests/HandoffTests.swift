@@ -16,6 +16,132 @@ final class HandoffTests: XCTestCase {
         return Product(name: "应用甲", workspaces: [space], selectedWorkspaceID: space.id)
     }
 
+    @MainActor private func store(containing product: Product) throws -> LibraryStore {
+        let folder = try directory()
+        try Database(folder: folder).write(Catalog(products: [product]))
+        return LibraryStore(folder: folder)
+    }
+
+    @MainActor private func canOpen(
+        _ app: Product, in store: LibraryStore, confirm: @escaping (String) async throws -> Bool
+    ) async throws -> Bool {
+        try await ToolLauncher.confirmBranch(
+            store: store, product: app, tool: .codex, target: HandoffTarget(app), confirm: confirm)
+    }
+
+    @MainActor
+    func testDirectOpenReadsBranchEvenWhenOpeningTheProjectDirectory() async throws {
+        let dir = try directory()
+        _ = try await GitCommand.output(at: dir.path, ["init", "-b", "main"])
+        let app = product(in: dir)
+        let store = try store(containing: app)
+        let space = try XCTUnwrap(app.active)
+        await store.refresh(space)
+        XCTAssertEqual(store.workspaceGit(space.id)?.branch, "main")
+
+        _ = try await GitCommand.output(at: dir.path, ["symbolic-ref", "HEAD", "refs/heads/feature/login"])
+        let canceled = try await canOpen(app, in: store) { message in
+            XCTAssertTrue(message.contains("main"))
+            XCTAssertTrue(message.contains("feature/login"))
+            XCTAssertTrue(message.contains(dir.path))
+            return false
+        }
+        XCTAssertFalse(canceled)
+        XCTAssertEqual(store.workspaceGit(space.id)?.branch, "feature/login")
+        var prompted = false
+        let reviewed = try await canOpen(app, in: store) { message in
+            prompted = true
+            XCTAssertTrue(message.contains("main"))
+            return true
+        }
+        XCTAssertTrue(reviewed)
+        XCTAssertTrue(prompted)
+        store.acknowledgeBranch(space.id)
+        let accepted = try await canOpen(app, in: store) { _ in
+            XCTFail("显示的分支与实际分支一致，应直接打开")
+            return false
+        }
+        XCTAssertTrue(accepted)
+
+        // A second checkout may return to the acknowledged branch while the card still shows a different one.
+        _ = try await GitCommand.output(at: dir.path, ["symbolic-ref", "HEAD", "refs/heads/main"])
+        await store.refresh(space)
+        _ = try await GitCommand.output(at: dir.path, ["symbolic-ref", "HEAD", "refs/heads/feature/login"])
+        let returned = try await canOpen(app, in: store) { message in
+            XCTAssertTrue(message.contains("main"))
+            return false
+        }
+        XCTAssertFalse(returned)
+    }
+
+    @MainActor
+    func testDirectOpenRechecksDifferentSavedBranchAfterConfirmation() async throws {
+        let dir = try directory()
+        _ = try await GitCommand.output(at: dir.path, ["init", "-b", "develop"])
+        var app = product(in: dir)
+        app.workspaces[0].savedBranch = "release"
+        app.workspaces[0].savedAt = .now
+        let store = try store(containing: app)
+        let accepted = try await canOpen(app, in: store) { message in
+            XCTAssertTrue(message.contains("release"))
+            XCTAssertTrue(message.contains("develop"))
+            return true
+        }
+        XCTAssertTrue(accepted)
+        var confirmations = 0
+        do {
+            _ = try await canOpen(app, in: store) { _ in
+                confirmations += 1
+                _ = try await GitCommand.output(at: dir.path, ["symbolic-ref", "HEAD", "refs/heads/other"])
+                return true
+            }
+            XCTFail("确认期间切换了分支")
+        } catch HandoffError.git {
+            XCTAssertEqual(confirmations, 1)
+            XCTAssertEqual(store.workspaceGit(app.workspaces[0].id)?.branch, "other")
+        }
+    }
+
+    @MainActor
+    func testDirectOpenRequiresConfirmationOnDetachedHead() async throws {
+        let dir = try directory()
+        _ = try await GitCommand.output(at: dir.path, ["init", "-b", "main"])
+        _ = try await GitCommand.output(
+            at: dir.path,
+            ["-c", "user.name=Test", "-c", "user.email=test@example.invalid", "commit", "--allow-empty", "-m", "test"])
+        _ = try await GitCommand.output(at: dir.path, ["checkout", "--detach"])
+        let app = product(in: dir)
+        let store = try store(containing: app)
+        let canceled = try await canOpen(app, in: store) { message in
+            XCTAssertTrue(message.contains("分离 HEAD"))
+            return false
+        }
+        XCTAssertFalse(canceled)
+    }
+
+    @MainActor
+    func testDirectOpenAllowsNonGitProjectsButRejectsMissingRepositories() async throws {
+        let dir = try directory()
+        var app = product(in: dir)
+        let plain = try store(containing: app)
+        let accepted = try await canOpen(app, in: plain) { _ in
+            XCTFail("普通工程无需核对分支")
+            return false
+        }
+        XCTAssertTrue(accepted)
+        app.workspaces[0].root = dir.path
+        let linked = try store(containing: app)
+        do {
+            _ = try await canOpen(app, in: linked) { _ in
+                XCTFail("无法验证已关联的仓库时应停止打开")
+                return true
+            }
+            XCTFail("仓库缺失时应停止打开")
+        } catch HandoffError.git(let reason) {
+            XCTAssertEqual(reason, "未关联 Git")
+        }
+    }
+
     func testCodexUsesAbsolutePathAndRoundTripsReservedCharacters() throws {
         let path = "/tmp/用户 #42/项目+100%&'=?"
         let task = "核对 C++ 和 #3\n保留 A&B?x=1 + % / 引号 \"'。"

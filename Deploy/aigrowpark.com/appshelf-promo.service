@@ -1,0 +1,30 @@
+[Unit]
+Description=AppShelf promotion origin for aigrowpark.com/v1/
+After=network.target
+
+[Service]
+Type=simple
+User=appshelf-promo
+Group=appshelf-promo
+WorkingDirectory=/opt/appshelf-promo
+ExecStart=/usr/bin/python3 -I -B -u /opt/appshelf-promo/promo_origin.py --root /var/lib/appshelf-promo/v1 --token-file /etc/appshelf-promo/write-token --port 8788
+Restart=on-failure
+RestartSec=5s
+UMask=0077
+NoNewPrivileges=yes
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectSystem=strict
+ProtectHome=yes
+ReadWritePaths=/var/lib/appshelf-promo/v1
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectControlGroups=yes
+RestrictAddressFamilies=AF_INET AF_UNIX
+CapabilityBoundingSet=
+RestrictSUIDSGID=yes
+RestrictRealtime=yes
+LockPersonality=yes
+
+[Install]
+WantedBy=multi-user.target

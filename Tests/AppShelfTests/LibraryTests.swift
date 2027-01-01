@@ -63,6 +63,30 @@ final class LibraryTests: XCTestCase {
         XCTAssertEqual(LibraryScope.allCases.filter { $0.includes(app, [:]) }, [.archive])
     }
 
+    func testCachedQueriesPreserveFilteringRankingAndBadges() throws {
+        var apps = (1...6).map(fixture)
+        apps[0].favorite = true
+        apps[1].archived = true
+        apps[2].lastOpened = .now
+        apps[3].agreements[0].confirmedAt = nil
+        apps[4].workspaces.append(Workspace(path: "/other/tree"))
+        apps[5].agreements[0].sourceRoot = "/independent"
+        let index = LibraryIndex(apps)
+        let key = try XCTUnwrap(apps[2].active?.id)
+        let git = [key: GitSnapshot(branch: "feature/search", changes: 2)]
+        for scope in LibraryScope.allCases {
+            XCTAssertEqual(index.count(scope, git), apps.filter { scope.includes($0, git) }.count)
+            for order in ShelfOrder.allCases {
+                for text in ["", "应用", "feature/search", "example.com"] {
+                    let q = LibraryQuery(scope: scope, text: text, order: order)
+                    XCTAssertEqual(index.select(q, git).map(\.id), q.select(apps, git).map(\.id))
+                }
+            }
+        }
+        XCTAssertEqual(index.select(LibraryQuery(text: "feature/search"), git).first?.id, apps[2].id)
+        XCTAssertEqual(index.issues[apps[3].id], 1)
+    }
+
     func testThirtyCardSearchLatency() {
         let apps = (0..<30).map(fixture)
         let queries = ["应用 1", "Repo-23", "专案", "project-2", "app8.example.com/0.html"]

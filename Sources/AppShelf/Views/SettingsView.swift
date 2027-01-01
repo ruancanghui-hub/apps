@@ -3,6 +3,7 @@ import SwiftUI
 struct SettingsView: View {
     @Bindable var store: LibraryStore
     @AppStorage("appearance") private var appearance = 0
+    @AppStorage("quickMenu") private var quickMenu = true
     @State private var revoking: String?
     @State private var confirmReset = false
     var body: some View {
@@ -17,10 +18,13 @@ struct SettingsView: View {
                     Picker("默认开发工具", selection: $store.defaultTool) {
                         ForEach(DevTool.allCases, id: \.self) { Text($0.rawValue).tag($0) }
                     }
+                    Toggle("在菜单栏显示「继续开发」", isOn: $quickMenu)
                 }
                 ToolSettingsView()
                 Section {
-                    Label("应用架 1.0 · 本地资料库", systemImage: "externaldrive")
+                    let version =
+                        Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? ""
+                    Label("应用架 \(version) · 本地资料库", systemImage: "externaldrive")
                     Text("工程状态仅在本机读取。检查网址、打开网页或交接任务需由你发起。").foregroundStyle(.secondary)
                 }
             }.formStyle(.grouped)
